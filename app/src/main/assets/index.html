@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>军棋翻棋</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{background:linear-gradient(160deg,#e9c88f,#d8b078 60%,#cfa66b);font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#fff;min-height:100vh}
+.wrap{max-width:480px;margin:0 auto;padding:0}
+header{text-align:center;padding:4px 0 3px;background:linear-gradient(180deg,#a5e0fa,#6cc3ef 70%,#5cb3e8);border-bottom:3px solid #2f7d1e}
+header h1{font-size:32px;letter-spacing:12px;font-weight:900;color:#5cb01a;text-shadow:1px 0 0 #14510a,-1px 0 0 #14510a,0 2px 0 #14510a,0 -1px 0 #14510a,2px 2px 0 #14510a,-2px 2px 0 #14510a,0 4px 6px rgba(0,0,0,.45)}
+.turnline{text-align:center;font-size:13px;font-weight:700;color:#1c3d12;padding:4px 8px 2px}
+.board-shell{background:linear-gradient(160deg,#e9c88f,#d8b078 60%,#cfa66b);border:3px solid #7a4a12;border-radius:6px;padding:4px;margin:4px 8px 4px;box-shadow:0 6px 18px rgba(0,0,0,.5)}
+.board{position:relative;width:100%;aspect-ratio:5/10.26}
+.board svg{position:absolute;inset:0;width:100%;height:100%}
+.grid{position:absolute;inset:0;display:grid;grid-template-columns:repeat(5,1fr);grid-template-rows:repeat(6,0.76fr) 1.14fr repeat(6,0.76fr)}
+.cell{position:relative;background:transparent;border:0;padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.cell .empty{width:46%;height:30%;background:#2e5d23;border:2px solid #57a63f;border-radius:2px}
+.cell.hq .empty{display:none}
+.cell.hq::after{content:"大本营";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:78%;height:56%;display:flex;align-items:center;justify-content:center;font-size:11px;color:#1a1a1a;white-space:nowrap;font-weight:700;background:linear-gradient(180deg,#f7b733,#e67e22);border:1px solid #b96a00;border-radius:3px;box-shadow:0 2px 3px rgba(0,0,0,.4)}
+.cell.hq:has(.tile)::after{display:none}
+.tile{position:relative;width:78%;height:74%;border-radius:4px;display:flex;align-items:center;justify-content:center;font-weight:700;box-shadow:0 2px 4px rgba(0,0,0,.45);border:2px solid rgba(0,0,0,.3)}
+.tile.down{background:#57a63f;border-color:#2f6b24}
+.tile.down::after{content:"";position:absolute;inset:16% 13%;background:#4a7d33;border:2px solid #2f6b24;border-radius:2px}
+.tile.orange{background:#f08c1e;border-color:#b96a00;color:#fff}
+.tile.blue{background:#2f7de1;border-color:#1c4f9e;color:#fff}
+.tile .nm{font-size:16px;line-height:1;text-shadow:0 1px 2px rgba(0,0,0,.35)}
+.tile.trapped{box-shadow:0 0 0 2px #fff inset,0 2px 4px rgba(0,0,0,.45)} /* 走进大本营被困住的棋：白圈标记 */
+.tile .rk{display:none}
+.tile.small .nm{font-size:14px}
+.cell.sel .tile{outline:3px solid #ff2d2d;outline-offset:1px;box-shadow:0 0 12px #ff2d2d}
+.cell.dest .tile,.cell.dest .empty{outline:3px solid #ff2d2d;outline-offset:1px}
+.cell.dest{cursor:pointer}
+.cell.dest .empty{background:#ff2d2d;border-color:#ff2d2d}
+.cell.last .tile{outline:2px dashed #fff}
+.gap{grid-column:1/-1;grid-row:7;position:relative}
+.gapbtn{position:absolute;top:50%;transform:translate(-50%,-50%);background:transparent;border:0;color:#8fd8ff;font-size:36px;line-height:1;cursor:pointer;text-shadow:0 0 10px #4db8ff,0 0 22px #4db8ff,0 0 34px #2f9be8;padding:6px}
+#toast{position:fixed;left:50%;bottom:18%;transform:translateX(-50%) translateY(8px);background:rgba(0,0,0,.78);color:#fff;font-size:14px;padding:9px 16px;border-radius:20px;opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;z-index:80;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.75);display:none;align-items:center;justify-content:center;z-index:50;padding:20px}
+.overlay.show{display:flex}
+.panel{background:#f5e6c8;color:#333;border-radius:14px;padding:22px;max-width:420px;width:100%;max-height:85vh;overflow-y:auto}
+.panel h2{text-align:center;margin-bottom:10px;font-size:22px}
+.panel h3{margin:12px 0 4px;font-size:15px}
+.panel p,.panel li{font-size:14px;line-height:1.7}
+.panel ul{padding-left:20px}
+.panel .close{display:block;width:100%;margin-top:16px;padding:11px;border:0;border-radius:9px;background:#e67e22;color:#fff;font-size:16px;font-weight:700}
+#winTitle{text-align:center;font-size:26px;margin-bottom:8px}
+#winText{text-align:center;font-size:15px;line-height:1.7}
+.menu-btn{display:block;width:100%;margin-top:10px;padding:12px;border:0;border-radius:9px;font-size:16px;font-weight:700;color:#fff;cursor:pointer}
+.menu-btn.new{background:#e67e22}.menu-btn.diff{background:#2e6fd8}.menu-btn.rule{background:#3d7d3d}.menu-btn.mute{background:#5b5b7a}
+.menu-score{text-align:center;font-size:13px;color:#666;margin-top:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header><h1>军 棋</h1></header>
+<div class="turnline" id="turnLine">点任意一张暗牌翻棋，翻到的颜色就是你的颜色</div>
+<div class="board-shell"><div class="board" id="board"><svg id="lines" viewBox="0 0 500 1026" preserveAspectRatio="none"></svg><div class="grid" id="grid"></div></div></div>
+</div>
+<div id="toast"></div>
+
+<div class="overlay" id="ruleOverlay"><div class="panel">
+<h2>玩法规则</h2>
+<h3>翻棋定色</h3><p>棋盘共 65 个点：每方 30 个点（23 兵站 + 5 行营 + 2 大本营），中间 3 条前线通道 + 2 个山界。50 枚棋子扣在除行营外的 50 个点上。你先翻任意一张暗牌，翻到什么颜色，你就是什么颜色，电脑是另一色。</p>
+<h3>走子</h3><p>每回合只能做一件事：翻一张暗牌，或走一步自己的明牌。沿线走一格（上下左右）；行营（绿色圆圈）与它斜对角的点也可以互走；行营里的棋子不能被吃。中间前线只有第 1、3、5 列能过河，第 2、4 列是山界，过不去。走进大本营的棋子就困在里面，不能再动；但开局扣在大本营里的暗牌翻开后可以走出来。</p>
+<h3>铁路</h3><p>虚线是铁路：横向铁路在第 2、6、7、11 行，纵向铁路只有两边两列（第 1 列和第 5 列），而且只在第 2 行到前线之间成环；最上面一行和最下面一行是公路，不是铁路，只能走一步，不能铁路滑行。中间第 3 列不是铁路，只是普通路。两边的前线通道是铁路，中间的前线通道是普通路。在铁路上的棋子可以沿铁路直线滑行任意多格（中间不能有棋子），不能拐弯；<b>工兵</b>可以在铁路交叉点拐弯。</p>
+<h3>大小</h3><p>司令 &gt; 军长 &gt; 师长 &gt; 旅长 &gt; 团长 &gt; 营长 &gt; 连长 &gt; 排长 &gt; 工兵。大吃小，同级同归于尽。</p>
+<h3>炸弹 / 地雷 / 军旗</h3><ul>
+<li>炸弹遇任何棋子同归于尽，但<b>不能炸军旗</b>。</li>
+<li>地雷不能动；只有工兵能挖地雷（地雷死，工兵活）；其他棋子踩雷自己死、地雷还在；炸弹炸地雷同归于尽。</li>
+<li>军旗不能动。必须先挖掉对方全部 3 颗地雷，才能扛对方军旗；地雷没挖完之前，军旗不能被吃。</li>
+</ul>
+<h3>胜负</h3><p>扛到对方军旗获胜；对方无子可走（没有暗牌可翻、也没有明牌可走）也判负。同一局面出现 3 次，或连续 100 步无翻牌、无吃子，或对局满 400 步，判和棋。</p>
+<h3>简化说明</h3><p>本版是翻棋简化规则：不用扛旗到对方大本营，挖掉对方 3 颗地雷后直接吃军旗即胜；与原版相比，半场内所有横竖相邻的点都当作有路（原版中段个别横向无路），前线山界和铁路按原版；其余规则与截图那款一致。</p>
+<button class="close" id="btnCloseRule">知道了</button>
+</div></div>
+
+<div class="overlay" id="winOverlay"><div class="panel">
+<div id="winTitle">你赢了！</div><div id="winText"></div>
+<button class="close" id="btnAgain">再来一局</button>
+</div></div>
+
+<div class="overlay" id="menuOverlay"><div class="panel">
+<h2>军棋翻棋</h2>
+<button class="menu-btn new" id="btnMenuNew">新对局</button>
+<button class="menu-btn diff" id="btnMenuDiff">难度：普通</button>
+<button class="menu-btn rule" id="btnMenuRule">规则</button>
+<button class="menu-btn mute" id="btnMenuMute">音效：开</button>
+<div class="menu-score" id="menuScore"></div>
+<button class="close" id="btnCloseMenu">关闭</button>
+</div></div>
+
+<script>
+'use strict';
+/* ================= 纯逻辑（可在 Node 里单独测试，不依赖 DOM） ================= */
+var ROWS=12, COLS=5;
+var CAMPS=[[2,1],[2,3],[3,2],[4,1],[4,3],[7,1],[7,3],[8,2],[9,1],[9,3]];
+var HQS=[[0,1],[0,3],[11,1],[11,3]];
+var RAIL_ROWS=[1,5,6,10], RAIL_COLS=[0,4];
+var KINDS=[
+ {id:'siling',name:'司令',rank:9,val:90,count:1},
+ {id:'junzhang',name:'军长',rank:8,val:80,count:1},
+ {id:'shizhang',name:'师长',rank:7,val:70,count:2},
+ {id:'lvzhang',name:'旅长',rank:6,val:60,count:2},
+ {id:'tuanzhang',name:'团长',rank:5,val:50,count:2},
+ {id:'yingzhang',name:'营长',rank:4,val:40,count:2},
+ {id:'lianzhang',name:'连长',rank:3,val:30,count:3},
+ {id:'paizhang',name:'排长',rank:2,val:20,count:3},
+ {id:'gongbing',name:'工兵',rank:1,val:25,count:3},
+ {id:'dilei',name:'地雷',rank:0,val:30,count:3},
+ {id:'zhadan',name:'炸弹',rank:0,val:40,count:2},
+ {id:'junqi',name:'军旗',rank:0,val:1000,count:1}
+];
+function kindById(id){for(var i=0;i<KINDS.length;i++)if(KINDS[i].id===id)return KINDS[i];return null;}
+function idx(r,c){return r*COLS+c;}
+function rc(i){return [Math.floor(i/COLS), i%COLS];}
+function isCamp(i){var p=rc(i);for(var k=0;k<CAMPS.length;k++)if(CAMPS[k][0]===p[0]&&CAMPS[k][1]===p[1])return true;return false;}
+function isHQ(i){var p=rc(i);for(var k=0;k<HQS.length;k++)if(HQS[k][0]===p[0]&&HQS[k][1]===p[1])return true;return false;}
+function inRailRow(r){return RAIL_ROWS.indexOf(r)>=0;}
+function inRailCol(c){return RAIL_COLS.indexOf(c)>=0;}
+/* 前线：第 1、3、5 列（从左数）能过河，第 2、4 列是山界，过不去 */
+function isFrontMountain(col){return col===1||col===3;}
+function isFrontCrossing(col){return col===0||col===2||col===4;}
+/* 两点之间是不是铁路边（虚线）。
+   横向铁路在第 2、6、7、11 行；纵向铁路只有两边两列（第 1、5 列），
+   而且只在第 2 行到前线之间成环：第 2 行—前线、第 7 行—第 11 行
+   （含两边的前线通道）。最上面一行（第 1 行）和最下面一行（第 12 行）
+   是公路，不是铁路：(0,0)-(1,0)、(0,4)-(1,4)、(10,0)-(11,0)、(10,4)-(11,4)
+   只是普通路，只能走一步，不能铁路滑行。中间第 3 列纵向不是铁路，
+   中间前线通道只是普通路。 */
+function isRailEdge(a,b){
+ var pa=rc(a),pb=rc(b);
+ if(pa[0]===pb[0]&&inRailRow(pa[0])&&Math.abs(pa[1]-pb[1])===1)return true;
+ if(pa[1]===pb[1]&&inRailCol(pa[1])&&Math.abs(pa[0]-pb[0])===1){
+   var lo=Math.min(pa[0],pb[0]);
+   if(lo!==0&&lo!==10)return true; /* 排除后排边：0-1 行、10-11 行只是公路 */
+ }
+ return false;
+}
+/* 一格能走的邻点：横竖相邻（简化：半场内全部有路）+ 行营斜线。
+   山界：第 5 行与第 6 行之间，第 2、4 列（col 1、3）不通。 */
+function stepNeighbours(i){
+ var p=rc(i),r=p[0],c=p[1],out=[];
+ var d=[[1,0],[-1,0],[0,1],[0,-1]];
+ for(var k=0;k<d.length;k++){var nr=r+d[k][0],nc=c+d[k][1];if(nr>=0&&nr<ROWS&&nc>=0&&nc<COLS){
+   if((r===5&&nr===6||r===6&&nr===5)&&isFrontMountain(c))continue; /* 山界阻断 */
+   out.push(idx(nr,nc));}}
+ var diag=[[1,1],[1,-1],[-1,1],[-1,-1]];
+ if(isCamp(i)){
+   for(var j=0;j<diag.length;j++){var ar=r+diag[j][0],ac=c+diag[j][1];if(ar>=0&&ar<ROWS&&ac>=0&&ac<COLS)out.push(idx(ar,ac));}
+ }else{
+   for(var j=0;j<diag.length;j++){var br=r+diag[j][0],bc=c+diag[j][1];if(br>=0&&br<ROWS&&bc>=0&&bc<COLS&&isCamp(idx(br,bc)))out.push(idx(br,bc));}
+ }
+ return out;
+}
+function buildDeck(){
+ var deck=[];
+ for(var s=0;s<2;s++){var side=s===0?'orange':'blue';
+  for(var k=0;k<KINDS.length;k++)for(var n=0;n<KINDS[k].count;n++)
+   deck.push({side:side,kind:KINDS[k].id,name:KINDS[k].name,rank:KINDS[k].rank,val:KINDS[k].val,revealed:false,trappedHQ:false});
+ }
+ return deck;
+}
+function shuffle(a){for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));var t=a[i];a[i]=a[j];a[j]=t;}return a;}
+function newBoard(){
+ var cells=[];for(var i=0;i<ROWS*COLS;i++)cells.push({camp:isCamp(i),hq:isHQ(i),piece:null});
+ var deck=shuffle(buildDeck()),p=0;
+ for(var i2=0;i2<cells.length;i2++){if(cells[i2].camp)continue;cells[i2].piece=deck[p++];}
+ return cells;
+}
+function minesLeft(cells,side){var n=0;for(var i=0;i<cells.length;i++){var pc=cells[i].piece;if(pc&&pc.side===side&&pc.kind==='dilei')n++;}return n;}
+function canCapture(cells,att,defIdx){
+ var def=cells[defIdx].piece;if(!def||def.side===att.side)return false;
+ if(cells[defIdx].camp)return false; /* 行营里不能被吃 */
+ if(def.kind==='junqi'&&minesLeft(cells,def.side)>0)return false; /* 地雷没挖完不能扛旗 */
+ if(att.kind==='zhadan'&&def.kind==='junqi')return false; /* 炸弹不能炸军旗 */
+ return true;
+}
+/* 攻击结算：返回 {attDies, defDies, win}，win 表示攻方扛旗获胜 */
+function resolveAttack(cells,att,defIdx){
+ var def=cells[defIdx].piece;
+ if(def.kind==='junqi')return {attDies:false,defDies:true,win:true};
+ if(def.kind==='dilei'){
+   if(att.kind==='gongbing')return {attDies:false,defDies:true,win:false};
+   if(att.kind==='zhadan')return {attDies:true,defDies:true,win:false};
+   return {attDies:true,defDies:false,win:false};
+ }
+ if(att.kind==='zhadan'||def.kind==='zhadan')return {attDies:true,defDies:true,win:false};
+ if(att.rank>def.rank)return {attDies:false,defDies:true,win:false};
+ if(att.rank<def.rank)return {attDies:true,defDies:false,win:false};
+ return {attDies:true,defDies:true,win:false};
+}
+function applyMove(cells,from,to){
+ var att=cells[from].piece,def=cells[to].piece;
+ /* 大本营陷阱：走进大本营的棋子就困在里面，不能再动。
+    开局扣在大本营里的暗牌没有这个标记，翻开后可以走出来。 */
+ function trapIfHQ(){ if(isHQ(to))att.trappedHQ=true; }
+ if(!def){cells[to].piece=att;cells[from].piece=null;trapIfHQ();return {win:false,attDies:false,defDies:false};}
+ var r=resolveAttack(cells,att,to);
+ if(r.win){cells[to].piece=att;cells[from].piece=null;return r;}
+ if(r.attDies&&r.defDies){cells[from].piece=null;cells[to].piece=null;return r;}
+ if(r.attDies){cells[from].piece=null;return r;}
+ cells[to].piece=att;cells[from].piece=null;trapIfHQ();return r;
+}
+/* ---- 终局保障：局面重复 + 无进展判和（防无限倒子） ---- */
+/* 局面键：每格棋子（颜色+种类+是否翻开）+ 轮到谁走。同一键出现 3 次即重复。 */
+function boardKey(cells,sideToMove){
+ var parts=[sideToMove||'-'];
+ for(var i=0;i<cells.length;i++){
+   var pc=cells[i].piece;
+   parts.push(pc?(pc.side.charAt(0)+pc.kind+(pc.revealed?'1':'0')+(pc.trappedHQ?'T':'')):'.');
+ }
+ return parts.join(',');
+}
+function cloneBoard(cells){
+ return cells.map(function(c){
+   return {camp:c.camp,hq:c.hq,piece:c.piece?{side:c.piece.side,kind:c.piece.kind,name:c.piece.name,rank:c.piece.rank,val:c.piece.val,revealed:c.piece.revealed,trappedHQ:!!c.piece.trappedHQ}:null};
+ });
+}
+/* 裁判：记录局面出现次数 + 连续无进展步数（无翻牌、无吃子）。
+   判和条件（任一）：同一局面第 3 次出现，或连续 100 步无翻牌无吃子，
+   或总步数达到 400 步（兜底：吃子会重置无进展计数，所以光靠前两条
+   仍可能在吃子断断续续出现时超过 600 步，总步数上限保证必然终局）。 */
+var REPETITION_LIMIT=3, QUIET_LIMIT=100, TOTAL_LIMIT=400;
+function createReferee(){
+ var counts={}, quiet=0, maxRepeat=0, total=0;
+ return {
+  record:function(cells,sideToMove){
+   var k=boardKey(cells,sideToMove);
+   counts[k]=(counts[k]||0)+1;
+   if(counts[k]>maxRepeat)maxRepeat=counts[k];
+   return counts[k];
+  },
+  noteMove:function(progress){ total++; if(progress)quiet=0; else quiet++; },
+  quietCount:function(){return quiet;},
+  totalCount:function(){return total;},
+  maxRepeat:function(){return maxRepeat;},
+  isDraw:function(){return quiet>=QUIET_LIMIT||maxRepeat>=REPETITION_LIMIT||total>=TOTAL_LIMIT;},
+  drawReason:function(){
+   if(maxRepeat>=REPETITION_LIMIT)return '同一局面出现 3 次，判和棋。';
+   if(quiet>=QUIET_LIMIT)return '连续 100 步无翻牌、无吃子，判和棋。';
+   if(total>=TOTAL_LIMIT)return '对局已满 400 步，判和棋。';
+   return '';
+  },
+  getState:function(){return {counts:Object.assign({},counts),quiet:quiet,maxRepeat:maxRepeat,total:total};},
+  setState:function(s){counts=Object.assign({},s.counts);quiet=s.quiet;maxRepeat=s.maxRepeat;total=s.total;}
+ };
+}
+</script>
+<script>
+'use strict';
+/* 直线铁路滑行（非工兵）：沿同一铁路行/列，不能拐弯、不能越前线 */
+function railSlides(cells,from){
+ var p=rc(from),r=p[0],c=p[1],att=cells[from].piece,out=[];
+ var dirs=[];
+ if(inRailRow(r)){dirs.push([0,1],[0,-1]);}
+ if(inRailCol(c)){dirs.push([1,0],[-1,0]);}
+ for(var d=0;d<dirs.length;d++){
+   var nr=r,nc=c;
+   for(;;){
+     var pr=nr,pc=nc; nr+=dirs[d][0]; nc+=dirs[d][1];
+     if(nr<0||nr>=ROWS||nc<0||nc>=COLS)break;
+     var a=idx(pr,pc),b=idx(nr,nc);
+     if(!isRailEdge(a,b))break; /* 撞上前线就停 */
+     var pc2=cells[b].piece;
+     if(!pc2){out.push(b);continue;}
+     if(pc2.revealed&&pc2.side!==att.side&&canCapture(cells,att,b))out.push(b);
+     break;
+   }
+ }
+ return out;
+}
+/* 工兵铁路：沿铁路边 BFS，可在交叉点拐弯，不能穿过棋子 */
+function engineerRail(cells,from){
+ var att=cells[from].piece,seen={},q=[from],out=[];
+ seen[from]=true;
+ while(q.length){
+   var cur=q.shift();
+   var ns=stepNeighbours(cur);
+   for(var k=0;k<ns.length;k++){
+     var nb=ns[k];
+     if(!isRailEdge(cur,nb)||seen[nb])continue;
+     seen[nb]=true;
+     var pc=cells[nb].piece;
+     if(!pc){out.push(nb);q.push(nb);continue;}
+     if(pc.revealed&&pc.side!==att.side&&canCapture(cells,att,nb))out.push(nb);
+     /* 有棋子挡路，不继续穿过 */
+   }
+ }
+ return out;
+}
+function legalDests(cells,from){
+ var cell=cells[from],att=cell.piece;
+ if(!att||!att.revealed)return [];
+ if(att.kind==='dilei'||att.kind==='junqi')return []; /* 地雷、军旗不能动 */
+ if(att.trappedHQ)return []; /* 走进大本营的棋子被困住，不能再动 */
+ var out={},ns=stepNeighbours(from);
+ for(var k=0;k<ns.length;k++){
+   var to=ns[k],pc=cells[to].piece;
+   if(!pc)out[to]=true;
+   else if(pc.revealed&&pc.side!==att.side&&canCapture(cells,att,to))out[to]=true;
+ }
+ var rail = att.kind==='gongbing' ? engineerRail(cells,from) : railSlides(cells,from);
+ for(var j=0;j<rail.length;j++)out[rail[j]]=true;
+ var res=[];for(var key in out)res.push(parseInt(key,10));
+ return res;
+}
+function hasAnyFlip(cells){for(var i=0;i<cells.length;i++)if(cells[i].piece&&!cells[i].piece.revealed)return true;return false;}
+function hasLegalMove(cells,side){
+ if(hasAnyFlip(cells))return true; /* 还有暗牌可翻就总有棋可走 */
+ for(var i=0;i<cells.length;i++){var pc=cells[i].piece;
+   if(pc&&pc.revealed&&pc.side===side&&legalDests(cells,i).length>0)return true;}
+ return false;
+}
+function faceDownCount(cells){var n=0;for(var i=0;i<cells.length;i++)if(cells[i].piece&&!cells[i].piece.revealed)n++;return n;}
+
+/* ============ AI：只看明牌 + 位置，绝不读暗牌身份 ============ */
+function listActions(cells,side){
+ var acts=[];
+ for(var i=0;i<cells.length;i++)if(cells[i].piece&&!cells[i].piece.revealed)acts.push({type:'flip',idx:i});
+ for(var f=0;f<cells.length;f++){var pc=cells[f].piece;
+   if(pc&&pc.revealed&&pc.side===side){
+     var ds=legalDests(cells,f);
+     for(var d=0;d<ds.length;d++)acts.push({type:'move',from:f,to:ds[d]});
+   }}
+ return acts;
+}
+function threatenedBy(cells,sq,enemySide){
+ for(var i=0;i<cells.length;i++){var pc=cells[i].piece;
+   if(pc&&pc.revealed&&pc.side===enemySide){
+     var ds=legalDests(cells,i);
+     if(ds.indexOf(sq)>=0)return true;
+   }}
+ return false;
+}
+function scoreAction(cells,act,side,diff,opts){
+ opts=opts||{};
+ var enemy=side==='orange'?'blue':'orange';
+ if(act.type==='flip'){
+   var s=18, p=rc(act.idx);
+   /* 高难度偏爱翻自己明牌旁边的暗牌，低难度纯随机 */
+   if(diff!=='easy'){
+     var near=false;
+     var ns=stepNeighbours(act.idx);
+     for(var k=0;k<ns.length;k++){var pc=cells[ns[k]].piece;if(pc&&pc.revealed&&pc.side===side){near=true;break;}}
+     if(near)s+= diff==='hard'?14:7;
+     if(diff==='hard'&&(p[0]>=4&&p[0]<=7))s+=3; /* 中部暗牌略优 */
+   }
+   return s+Math.random()*8;
+ }
+ var att=cells[act.from].piece, def=cells[act.to].piece;
+ if(def){
+   if(def.kind==='junqi')return 10000; /* 扛旗 */
+   var r=resolveAttack(cells,att,act.to);
+   if(r.attDies&&!r.defDies)return -80; /* 送死 */
+   if(att.kind==='zhadan'){
+     if(def.rank>=6||def.kind==='dilei')return 70+def.val*0.4;
+     return 5; /* 炸弹炸小子不值 */
+   }
+   if(def.kind==='dilei')return att.kind==='gongbing'?65: -80;
+   if(def.kind==='zhadan')return -40; /* 撞炸弹同归于尽，除非自己也是炸弹/大子换得值 */
+   if(r.attDies&&r.defDies)return def.val-att.val+8; /* 同级或互换 */
+   var sc=def.val-att.val+25;
+   if(threatenedBy(cells,act.to,enemy)&&diff==='hard')sc-=25;
+   return sc;
+ }
+ /* 走空位 */
+ var sc2=6+Math.random()*4;
+ if(threatenedBy(cells,act.from,enemy)&&!threatenedBy(cells,act.to,enemy))sc2+=16; /* 脱险 */
+ if(threatenedBy(cells,act.to,enemy))sc2-= diff==='hard'?18:(diff==='normal'?8:0);
+ if(att.kind==='gongbing')sc2+=2;
+ /* 进攻方向：橙方往下（行数增大）、蓝方往上走有奖励，鼓励推进而不是原地倒子 */
+ var pf=rc(act.from), pt=rc(act.to);
+ sc2+= side==='orange' ? (pt[0]-pf[0])*3 : (pf[0]-pt[0])*3;
+ /* 靠近敌子：走到离最近的已翻开敌子更近的位置有奖励，主动找吃子而不是空转 */
+ var nearBefore=99, nearAfter=99;
+ for(var e=0;e<cells.length;e++){var epc=cells[e].piece;
+   if(epc&&epc.revealed&&epc.side===enemy){
+     var pe=rc(e);
+     var dB=Math.abs(pf[0]-pe[0])+Math.abs(pf[1]-pe[1]);
+     var dA=Math.abs(pt[0]-pe[0])+Math.abs(pt[1]-pe[1]);
+     if(dB<nearBefore)nearBefore=dB;
+     if(dA<nearAfter)nearAfter=dA;
+   }}
+ if(nearAfter<nearBefore)sc2+=8;
+ /* 倒子惩罚：刚走过的棋立刻走回原位（非吃子）重罚，破除来回循环 */
+ if(opts.lastMove&&act.from===opts.lastMove.to&&act.to===opts.lastMove.from)sc2-=40;
+ return sc2;
+}
+function aiChoose(cells,side,diff,opts){
+ var acts=listActions(cells,side);
+ if(!acts.length)return null;
+ var randP = diff==='easy'?0.45:(diff==='normal'?0.15:0.05);
+ if(Math.random()<randP)return acts[Math.floor(Math.random()*acts.length)];
+ var best=null,bestSc=-1e9;
+ for(var i=0;i<acts.length;i++){
+   var sc=scoreAction(cells,acts[i],side,diff,opts);
+   if(sc>bestSc){bestSc=sc;best=acts[i];}
+ }
+ return best;
+}
+if(typeof globalThis!=='undefined'){
+ globalThis.JunqiLogic={KINDS:KINDS,kindById:kindById,idx:idx,rc:rc,isCamp:isCamp,isHQ:isHQ,
+  isRailEdge:isRailEdge,isFrontMountain:isFrontMountain,isFrontCrossing:isFrontCrossing,
+  stepNeighbours:stepNeighbours,newBoard:newBoard,minesLeft:minesLeft,
+  canCapture:canCapture,resolveAttack:resolveAttack,applyMove:applyMove,legalDests:legalDests,
+  railSlides:railSlides,engineerRail:engineerRail,
+  hasAnyFlip:hasAnyFlip,hasLegalMove:hasLegalMove,faceDownCount:faceDownCount,
+  listActions:listActions,aiChoose:aiChoose,scoreAction:scoreAction,CAMPS:CAMPS,HQS:HQS,
+  boardKey:boardKey,cloneBoard:cloneBoard,createReferee:createReferee,
+  REPETITION_LIMIT:REPETITION_LIMIT,QUIET_LIMIT:QUIET_LIMIT,TOTAL_LIMIT:TOTAL_LIMIT};
+}
+if(typeof module!=='undefined'&&module.exports){module.exports=globalThis.JunqiLogic;}
+</script>
+<script>
+'use strict';
+/* ================= 界面（只在浏览器里跑） ================= */
+if(typeof document!=='undefined'&&document.getElementById){
+(function(){
+/* ================= 音效：纯 WebAudio 合成，无音频文件、无联网 ================= */
+var Sound=(function(){
+ var ctx=null, muted=false;
+ try{ muted=window.localStorage&&localStorage.getItem('junqi_muted')==='1'; }catch(e){ muted=false; }
+ function ensure(){
+   try{
+     if(!ctx){
+       var AC=window.AudioContext||window.webkitAudioContext;
+       if(!AC)return null;
+       ctx=new AC();
+     }
+     if(ctx.state==='suspended')ctx.resume();
+     return ctx;
+   }catch(e){ return null; }
+ }
+ function tone(freq,dur,type,vol,delay){
+   if(muted)return;
+   var c=ensure(); if(!c)return;
+   try{
+     var t=c.currentTime+(delay||0);
+     var o=c.createOscillator(), g=c.createGain();
+     o.type=type||'sine'; o.frequency.setValueAtTime(freq,t);
+     g.gain.setValueAtTime(0.0001,t);
+     g.gain.exponentialRampToValueAtTime(vol||0.15,t+0.008);
+     g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+     o.connect(g); g.connect(c.destination);
+     o.start(t); o.stop(t+dur+0.02);
+   }catch(e){}
+ }
+ function noise(dur,vol,delay,lowpass){
+   if(muted)return;
+   var c=ensure(); if(!c)return;
+   try{
+     var t=c.currentTime+(delay||0);
+     var len=Math.max(1,Math.floor(c.sampleRate*dur));
+     var buf=c.createBuffer(1,len,c.sampleRate), d=buf.getChannelData(0);
+     for(var i=0;i<len;i++)d[i]=(Math.random()*2-1)*(1-i/len);
+     var src=c.createBufferSource(); src.buffer=buf;
+     var g=c.createGain(); g.gain.setValueAtTime(vol||0.25,t);
+     g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+     var node=src;
+     if(lowpass){ var f=c.createBiquadFilter(); f.type='lowpass'; f.frequency.value=lowpass; src.connect(f); node=f; }
+     node.connect(g); g.connect(c.destination);
+     src.start(t);
+   }catch(e){}
+ }
+ return {
+  isMuted:function(){return muted;},
+  setMuted:function(m){ muted=!!m; try{ if(window.localStorage)localStorage.setItem('junqi_muted',muted?'1':'0'); }catch(e){} },
+  unlock:function(){ ensure(); },
+  play:function(name){
+    if(muted)return;
+    try{
+      switch(name){
+        case 'flip': tone(620,0.07,'triangle',0.18); tone(930,0.06,'triangle',0.12,0.05); break;
+        case 'select': tone(880,0.05,'sine',0.10); break;
+        case 'move': tone(300,0.08,'sine',0.16); noise(0.05,0.08,0); break;
+        case 'capture': tone(180,0.16,'square',0.16); noise(0.12,0.20,0,800); break;
+        case 'bomb': noise(0.35,0.35,0,400); tone(70,0.35,'sine',0.28); break;
+        case 'invalid': tone(140,0.12,'sawtooth',0.10); break;
+        case 'win': [523,659,784,1047].forEach(function(f,i){tone(f,0.18,'triangle',0.16,i*0.11);}); break;
+        case 'lose': [392,330,262,196].forEach(function(f,i){tone(f,0.22,'triangle',0.14,i*0.13);}); break;
+        case 'draw': tone(440,0.15,'sine',0.13); tone(440,0.15,'sine',0.13,0.18); break;
+      }
+    }catch(e){}
+  }
+ };
+})();
+var cells=newBoard();
+var humanSide=null, aiSide=null, turn='human', over=false, selected=-1, dests=[];
+var referee=createReferee(), lastMove=null;
+var diff='normal';
+var diffName={easy:'简单',normal:'普通',hard:'困难'};
+var grid=document.getElementById('grid'), svg=document.getElementById('lines');
+var turnLine=document.getElementById('turnLine'), toastEl=document.getElementById('toast');
+var logLines=[]; /* 只记在内存里，不再显示日志面板 */
+var captured={orange:[],blue:[]}; /* 每方“吃掉对方的棋” */
+var wins=0, losses=0;
+/* 棋盘几何：12 行 + 中间一条约 1.5 行距高的空档（前线），共 10.26 行距高。
+   宽格子：行距 76、列距 100（行距约为列距的 0.76，和截图一样是宽长方形格），
+   viewBox 500x1026；上半场行中心 y=38..418，下半场 y=610..990，空档约 456..572。 */
+function pos(i){var p=rc(i);return [(p[1]+0.5)*100, p[0]<6 ? (p[0]+0.5)*76 : (p[0]+0.5)*76+114];}
+function drawLines(){
+ var s='';
+ function line(a,b,dashed,color,w){
+   var pa=pos(a),pb=pos(b);
+   s+='<line x1="'+pa[0]+'" y1="'+pa[1]+'" x2="'+pb[0]+'" y2="'+pb[1]+'" stroke="'+(color||'#7a5a24')+'" stroke-width="'+(w||2)+'" '+(dashed?'stroke-dasharray="10 6"':'')+'/>';
+ }
+ /* 横竖路（细实线）；第 5 行与第 6 行之间第 2、4 列是山界，不画路 */
+ for(var i=0;i<60;i++){var p=rc(i);
+   if(p[1]<4)line(i,idx(p[0],p[1]+1),false,'#8a6d3b',1.8);
+   if(p[0]<11&&!(p[0]===5&&isFrontMountain(p[1])))line(i,idx(p[0]+1,p[1]),false,'#8a6d3b',1.8);
+ }
+ /* 中间空档不画横线；山界处（第 2、4 列）空档里什么线都不画，
+    只在第 1、3、5 列留过河通道（两边是铁路、中间是路，见下）。 */
+ /* 铁路（黑白粗虚线：先画白底，再画黑虚线）。
+    后排边 (0,0)-(1,0)、(0,4)-(1,4)、(10,0)-(11,0)、(10,4)-(11,4) 的
+    isRailEdge 是 false，这里不画虚线，只留上面那层细棕色公路线。 */
+ for(var i2=0;i2<60;i2++){var ns=stepNeighbours(i2);
+   for(var k=0;k<ns.length;k++){var j=ns[k];
+     if(j>i2&&isRailEdge(i2,j)){line(i2,j,false,'#f5f0e0',5.5);line(i2,j,true,'#1a1a1a',3.7);}
+   }}
+ /* 行营斜线 + 圆圈 */
+ for(var c=0;c<CAMPS.length;c++){var cp=idx(CAMPS[c][0],CAMPS[c][1]),pp=pos(cp);
+   s+='<circle cx="'+pp[0]+'" cy="'+pp[1]+'" r="23" fill="none" stroke="#2e7d32" stroke-width="4.3"/>';
+   var ns2=stepNeighbours(cp);
+   for(var k2=0;k2<ns2.length;k2++){var j2=ns2[k2],q=rc(j2);
+     if(Math.abs(q[0]-CAMPS[c][0])===1&&Math.abs(q[1]-CAMPS[c][1])===1)line(cp,j2,false,'#8a6d3b',1.8);
+   }}
+ /* 中间前线通道（col 2）视觉上也是黑白虚线穿过空档（截图就是这样画的），
+    逻辑上它只是普通路（见 isRailEdge），所以这里只画线、不改走法。 */
+ line(idx(5,2),idx(6,2),false,'#f5f0e0',5.5);line(idx(5,2),idx(6,2),true,'#1a1a1a',3.7);
+ svg.innerHTML=s;
+}
+function sideName(s){return s==='orange'?'橙方':'蓝方';}
+function log(msg){logLines.unshift(msg);if(logLines.length>50)logLines.length=50;}
+var toastTimer=null;
+function showToast(msg){toastEl.textContent=msg;toastEl.classList.add('show');if(toastTimer)clearTimeout(toastTimer);toastTimer=setTimeout(function(){toastEl.classList.remove('show');},1600);}
+function render(){
+ grid.innerHTML='';
+ for(var i=0;i<60;i++){
+   if(i===30){ /* 上半场（30 格）之后插中间空档：菜单 ☰ + 悔棋 ↩ */
+     var gap=document.createElement('div');gap.className='gap';
+     var m=document.createElement('button');m.className='gapbtn';m.style.left='30%';m.textContent='☰';m.setAttribute('aria-label','菜单');
+     m.addEventListener('click',function(){Sound.unlock();document.getElementById('menuOverlay').classList.add('show');updateMenu();});
+     var u=document.createElement('button');u.className='gapbtn';u.style.left='70%';u.textContent='↩';u.setAttribute('aria-label','悔棋');
+     u.addEventListener('click',doUndo);
+     gap.appendChild(m);gap.appendChild(u);grid.appendChild(gap);
+   }
+   var cell=document.createElement('button');cell.className='cell';cell.dataset.i=i;
+   if(cells[i].hq)cell.classList.add('hq');
+   if(i===selected)cell.classList.add('sel');
+   if(dests.indexOf(i)>=0)cell.classList.add('dest');
+   var pc=cells[i].piece;
+   if(pc){
+     var t=document.createElement('div');
+     if(!pc.revealed){t.className='tile down';}
+     else{t.className='tile '+pc.side+(pc.name.length>2?' small':'')+(pc.trappedHQ?' trapped':'');
+       t.innerHTML='<span class="nm">'+pc.name+'</span>';}
+     cell.appendChild(t);
+   }else if(!cells[i].camp){
+     /* 空兵站：截图里的小深绿横条（行营空着时只显示 SVG 绿圈，大本营显示横幅） */
+     var em=document.createElement('div');em.className='empty';cell.appendChild(em);
+   }
+   (function(ii){cell.addEventListener('click',function(){onCell(ii);});})(i);
+   grid.appendChild(cell);
+ }
+ if(!humanSide){turnLine.textContent='点任意一张暗牌翻棋，翻到的颜色就是你的颜色';}
+ else if(over){turnLine.textContent='对局结束';}
+ else{turnLine.textContent=(turn==='human'?'轮到你走':'电脑思考中…')+' · 你是'+sideName(humanSide);}
+}
+function describePos(i){var p=rc(i);return '第'+(p[0]+1)+'行第'+(p[1]+1)+'列';}
+function checkEnd(){
+ if(over)return;
+ if(referee.isDraw()){endGame(null,referee.drawReason());return;}
+ var hs=humanSide;
+ if(hs&&!hasLegalMove(cells,aiSide)){endGame(true,'电脑无子可走，你赢了！');return;}
+ if(hs&&!hasLegalMove(cells,hs)){endGame(false,'你无子可走，电脑赢了。');return;}
+}
+/* 每步之后记裁判：无进展步数 + 局面重复；返回 true 表示已判和 */
+function afterAction(nextSide){
+ referee.noteMove(lastProgress);
+ referee.record(cells,nextSide||'-');
+ if(referee.isDraw()){endGame(null,referee.drawReason());return true;}
+ return false;
+}
+function endGame(humanWin,text){
+ over=true;selected=-1;dests=[];
+ if(humanWin===null){
+   document.getElementById('winTitle').textContent='和棋！';
+   document.getElementById('winText').textContent=text+' 战绩：你 '+wins+' 胜 '+losses+' 负';
+   Sound.play('draw');
+ }else{
+   if(humanWin)wins++;else losses++;
+   document.getElementById('winTitle').textContent=humanWin?'你赢了！':'电脑赢了';
+   document.getElementById('winText').textContent=text+' 战绩：你 '+wins+' 胜 '+losses+' 负';
+   Sound.play(humanWin?'win':'lose');
+ }
+ document.getElementById('winOverlay').classList.add('show');
+ log(text);render();
+}
+var lastProgress=false; /* 最近一步是否有进展（翻牌或吃子），供裁判计无进展步数 */
+function doFlip(i,byHuman){
+ var pc=cells[i].piece;if(!pc||pc.revealed)return false;
+ pc.revealed=true;lastProgress=true;lastMove=null;Sound.play('flip');
+ if(!humanSide){
+   humanSide=pc.side;aiSide=pc.side==='orange'?'blue':'orange';
+   log('第一翻：'+pc.name+'（'+sideName(pc.side)+'），你是'+sideName(humanSide)+'。');
+ }else{
+   log((byHuman?'你':'电脑')+'翻开'+describePos(i)+'：'+pc.name+'（'+sideName(pc.side)+'）');
+ }
+ return true;
+}
+function doMove(from,to,byHuman){
+ var att=cells[from].piece,def=cells[to].piece;
+ var who=byHuman?'你':'电脑';
+ lastMove={from:from,to:to};
+ if(!def){applyMove(cells,from,to);lastProgress=false;Sound.play('move');log(who+'：'+att.name+' 走到 '+describePos(to));return false;}
+ var res=applyMove(cells,from,to);
+ lastProgress=!!(res.attDies||res.defDies);
+ if(res.attDies&&res.defDies&&(att.kind==='zhadan'||def.kind==='zhadan'))Sound.play('bomb');
+ else if(res.attDies||res.defDies)Sound.play('capture');
+ else Sound.play('move');
+ var msg=who+'：'+att.name+' 吃 '+def.name+' → ';
+ if(res.win){log(msg+'扛旗！');return true;}
+ if(res.attDies&&res.defDies){captured[att.side].push(def.name);captured[def.side].push(att.name);log(msg+'同归于尽');}
+ else if(res.attDies){captured[def.side].push(att.name);log(msg+att.name+' 阵亡，'+def.name+' 还在');}
+ else{captured[att.side].push(def.name);log(msg+def.name+' 被吃掉');}
+ return false;
+}
+function onCell(i){
+ if(over||turn!=='human')return;
+ Sound.unlock();
+ var pc=cells[i].piece;
+ if(selected>=0&&dests.indexOf(i)>=0){
+   var from=selected;selected=-1;dests=[];
+   pushUndo();
+   var won=doMove(from,i,true);
+   render();
+   if(won){endGame(true,'你扛到了对方军旗！');return;}
+   if(afterAction(aiSide))return;
+   turn='ai';render();checkEnd();if(!over)aiTimer=setTimeout(aiTurn,650);
+   return;
+ }
+ if(pc&&!pc.revealed){
+   pushUndo();
+   doFlip(i,true);selected=-1;dests=[];render();
+   if(afterAction(aiSide))return;
+   turn='ai';render();checkEnd();if(!over)aiTimer=setTimeout(aiTurn,650);
+   return;
+ }
+ if(pc&&pc.revealed&&humanSide&&pc.side===humanSide){
+   if(selected===i){selected=-1;dests=[];}
+   else{selected=i;dests=legalDests(cells,i);
+     if(!dests.length){
+       if(pc.trappedHQ)showToast(pc.name+' 走进了大本营，被困住了，不能再动');
+       else showToast(pc.name+' 无处可走（地雷/军旗不能动，或周围没有合法落点）');
+       Sound.play('invalid');}
+     else{showToast('已选中 '+pc.name+'，点高亮的落点走子');Sound.play('select');}
+   }
+   render();return;
+ }
+ if(pc&&pc.revealed&&humanSide&&pc.side!==humanSide){showToast('那是电脑的棋子');Sound.play('invalid');render();}
+}
+function aiTurn(){
+ aiTimer=null;
+ if(over||turn!=='ai')return;
+ var act=aiChoose(cells,aiSide,diff,{lastMove:lastMove});
+ if(!act){checkEnd();return;}
+ if(act.type==='flip'){doFlip(act.idx,false);}
+ else{
+   var won=doMove(act.from,act.to,false);
+   render();
+   if(won){endGame(false,'电脑扛到了你的军旗。');return;}
+ }
+ if(afterAction(humanSide))return;
+ turn='human';selected=-1;dests=[];render();checkEnd();
+}
+function newGame(){
+ if(aiTimer){clearTimeout(aiTimer);aiTimer=null;}
+ cells=newBoard();humanSide=null;aiSide=null;turn='human';over=false;selected=-1;dests=[];
+ referee=createReferee();lastMove=null;lastProgress=false;
+ referee.record(cells,'-'); /* 初始局面记 1 次 */
+ captured={orange:[],blue:[]};logLines=[];undoStack=[];
+ log('新对局开始：暗牌 50 张，轮到你先翻棋。');
+ document.getElementById('winOverlay').classList.remove('show');
+ document.getElementById('menuOverlay').classList.remove('show');
+ drawLines();render();
+}
+/* ================= 悔棋：快照栈（一次悔回一整轮：你 + 电脑） ================= */
+var undoStack=[], aiTimer=null;
+function pushUndo(){
+  undoStack.push({cells:cloneBoard(cells),humanSide:humanSide,aiSide:aiSide,turn:turn,over:over,
+    captured:{orange:captured.orange.slice(),blue:captured.blue.slice()},
+    lastMove:lastMove?{from:lastMove.from,to:lastMove.to}:null,lastProgress:lastProgress,
+    ref:referee.getState(),wins:wins,losses:losses});
+  if(undoStack.length>200)undoStack.shift();
+}
+function doUndo(){
+  Sound.unlock();
+  if(!undoStack.length){showToast('没有可悔棋的步');Sound.play('invalid');return;}
+  if(aiTimer){clearTimeout(aiTimer);aiTimer=null;}
+  var s=undoStack.pop();
+  cells=cloneBoard(s.cells);humanSide=s.humanSide;aiSide=s.aiSide;turn=s.turn;over=s.over;
+  captured={orange:s.captured.orange.slice(),blue:s.captured.blue.slice()};
+  lastMove=s.lastMove;lastProgress=s.lastProgress;referee.setState(s.ref);wins=s.wins;losses=s.losses;
+  selected=-1;dests=[];
+  document.getElementById('winOverlay').classList.remove('show');
+  showToast('已悔棋');Sound.play('select');render();
+}
+/* ================= 菜单（空档里的 ☰） ================= */
+var diffOrder=['easy','normal','hard'];
+function updateMenu(){
+  document.getElementById('btnMenuDiff').textContent='难度：'+diffName[diff];
+  document.getElementById('btnMenuMute').textContent=Sound.isMuted()?'音效：关':'音效：开';
+  document.getElementById('menuScore').textContent='战绩：你 '+wins+' 胜 '+losses+' 负';
+}
+document.getElementById('btnMenuNew').addEventListener('click',function(){newGame();});
+document.getElementById('btnMenuDiff').addEventListener('click',function(){
+  diff=diffOrder[(diffOrder.indexOf(diff)+1)%diffOrder.length];updateMenu();Sound.play('select');
+});
+document.getElementById('btnMenuRule').addEventListener('click',function(){
+  document.getElementById('menuOverlay').classList.remove('show');
+  document.getElementById('ruleOverlay').classList.add('show');
+});
+document.getElementById('btnMenuMute').addEventListener('click',function(){
+  Sound.unlock();Sound.setMuted(!Sound.isMuted());updateMenu();if(!Sound.isMuted())Sound.play('select');
+});
+document.getElementById('btnCloseMenu').addEventListener('click',function(){document.getElementById('menuOverlay').classList.remove('show');});
+document.getElementById('btnAgain').addEventListener('click',newGame);
+document.getElementById('btnCloseRule').addEventListener('click',function(){document.getElementById('ruleOverlay').classList.remove('show');});
+document.addEventListener('pointerdown',function(){Sound.unlock();});
+updateMenu();
+newGame();
+})();
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Junqi" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#1d2b1d</item>
+    </style>
+</resources>
