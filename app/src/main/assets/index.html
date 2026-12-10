@@ -398,6 +398,30 @@ function threatLevel(cells,sq,enemySide,defPiece){
  return level;
 }
 function lethalThreat(cells,sq,enemySide,defPiece){return threatLevel(cells,sq,enemySide,defPiece)===2;}
+/* 威胁的净价值损失（只看明牌，不读暗牌）：敌子下一手能吃掉 sq 格上
+   的棋时，我方净亏多少。干净击杀亏整颗棋；同归于尽亏两子价值差
+   （差为负就是我方赚，不算威胁）。炸弹被工兵吃就是典型：炸弹 40
+   换工兵 25，净亏 15——必须跑；反过来工兵贴着司令不算威胁（工兵
+   撞上去自己死、司令还在），大子贴着炸弹却算（炸弹陪葬，大子没了）。 */
+function threatLoss(cells,sq,enemySide,defPiece){
+ var cell=cells[sq];
+ var def=defPiece||cell.piece;
+ if(!def||cell.camp)return 0;
+ var worst=0;
+ for(var i=0;i<cells.length;i++){var pc=cells[i].piece;
+   if(pc&&pc.revealed&&pc.side===enemySide){
+     if(pc.kind==='dilei'||pc.kind==='junqi'||pc.trappedHQ)continue; /* 动不了的棋构不成威胁 */
+     var reach=stepNeighbours(i).indexOf(sq)>=0||railReach(cells,i,sq);
+     if(!reach)continue;
+     if(!canCapturePiece(cells,pc,def,cell))continue;
+     var r=attackOutcome(pc,def);
+     if(!r.defDies)continue;
+     var loss=r.attDies? def.val-pc.val : def.val;
+     if(loss>worst)worst=loss;
+   }}
+ return worst;
+}
+function isDoomed(cells,sq,enemySide,defPiece){return threatLoss(cells,sq,enemySide,defPiece)>0;}
 /* 己方已翻开、且能动的棋有几枚（翻牌衰减用） */
 function revealedMovableCount(cells,side){
  var n=0;
@@ -405,11 +429,13 @@ function revealedMovableCount(cells,side){
    if(pc&&pc.revealed&&pc.side===side&&legalDests(cells,i).length>0)n++;}
  return n;
 }
-/* 己方有没有棋正被敌子“干净击杀”盯上（行营里的棋吃不到，不算） */
+/* 己方有没有棋正被敌子盯上、下一手会被亏本吃掉（行营里的棋吃不到，
+   不算）。不只算“干净击杀”：同归于尽但亏本的也算——炸弹被工兵盯上
+   （40 换 25，净亏 15）就是快死了，翻牌和原地等死都要重罚。 */
 function anyDoomed(cells,side){
  var enemy=side==='orange'?'blue':'orange';
  for(var i=0;i<cells.length;i++){var pc=cells[i].piece;
-   if(pc&&pc.revealed&&pc.side===side&&!cells[i].camp&&lethalThreat(cells,i,enemy))return true;}
+   if(pc&&pc.revealed&&pc.side===side&&!cells[i].camp&&threatLoss(cells,i,enemy)>0)return true;}
  return false;
 }
 function scoreAction(cells,act,side,diff,opts){
@@ -440,37 +466,56 @@ function scoreAction(cells,act,side,diff,opts){
    if(r.attDies&&!r.defDies)return -80; /* 送死 */
    if(att.kind==='zhadan'){
      if(def.rank>=6||def.kind==='dilei')return 70+def.val*0.4;
+     /* 快死的炸弹临死拉垫背：攻击正盯着自己的敌子（比如工兵），总比
+        白死强——否则它只会原地等死或翻牌。盯着自己的才算，乱炸不加分。 */
+     if(threatLoss(cells,act.from,enemy,att)>0){
+       var kPc=cells[act.to].piece;
+       if(kPc&&legalDests(cells,act.to).indexOf(act.from)>=0&&attackOutcome(kPc,att).defDies)return 30;
+     }
      return 5; /* 炸弹炸小子不值 */
    }
    if(def.kind==='dilei')return att.kind==='gongbing'?65+minesLeft(cells,def.side)*3: -80; /* 工兵随对方地雷数升值 */
-   if(def.kind==='zhadan')return -40; /* 撞炸弹同归于尽，除非自己也是炸弹/大子换得值 */
+   if(def.kind==='zhadan')return def.val-att.val+8; /* 撞炸弹同归于尽：按价值算——排长(20)换炸弹(40)是赚，大子换炸弹才是亏，别一律 -40 */
    if(r.attDies&&r.defDies)return def.val-att.val+8; /* 同级或互换 */
    var sc=def.val-att.val+25;
-   var tl=threatLevel(cells,act.to,enemy,att);
-   if(tl===2)sc-= att.val*(diff==='hard'?0.8:0.6); /* 吃完站在必死格：扣掉大半身价 */
-   else if(tl===1)sc-= att.val*(diff==='hard'?0.3:0.2); /* 吃完站在同归于尽格 */
+   /* 吃完落点的安全：按净价值损失扣，不是二值威胁——大子落在炸弹
+      够得着的地方，亏的是身价减去炸弹的价值 */
+   var capLoss=threatLoss(cells,act.to,enemy,att);
+   if(capLoss>0)sc-= Math.min(att.val*(diff==='hard'?0.8:0.6), capLoss*(diff==='hard'?0.8:0.6));
    return sc;
  }
  /* 走空位 */
  var sc2=6+Math.random()*4;
  var pf=rc(act.from), pt=rc(act.to);
- var fromLethal=lethalThreat(cells,act.from,enemy);
- var toLevel=threatLevel(cells,act.to,enemy,att);
+ /* 价值感知威胁：fromLoss>0 = 这枚棋下一手会被亏本吃掉（不只干净击杀，
+    同归于尽但亏本的也算——炸弹被工兵盯上净亏 15 就是快死了） */
+ var fromLoss=threatLoss(cells,act.from,enemy,att);
+ var toLoss=threatLoss(cells,act.to,enemy,att);
  var toCamp=cells[act.to].camp;
+ var toHQ=cells[act.to].hq;
+ var ownHQ=(side==='orange'? pt[0]===0 : pt[0]===11);
  /* 占行营：行营里吃不到，是安全区，大子、被追杀的棋进营更值钱 */
  if(toCamp){
    sc2+= hardish?30:10;
    if(hardish&&att.rank>=6)sc2+=10;
-   if(hardish&&fromLethal)sc2+=10;
+   if(hardish&&fromLoss>0)sc2+=10;
  }
- /* 逃跑：被能活着吃掉自己的敌子盯上时，逃到安全格大奖，逃了还被吃倒扣 */
- if(fromLethal){
-   if(toLevel===0)sc2+= hardish?35:12; /* 脱险 */
-   else sc2-= hardish?20:8; /* 白逃：新位置还是被干净击杀 */
- } else if(toLevel===2){
-   sc2-= att.val*(diff==='hard'?0.8:0.6); /* 走进必死格：扣掉大半身价，别白送大子 */
- } else if(toLevel===1){
-   sc2-= diff==='hard'?8:4; /* 走进同归于尽格，小扣 */
+ /* 大本营避难：大本营不是安全区（规则上里面的棋一样能被吃，只有行营
+    不能被攻击），但快被吃时躲进去总比白死强——敌方得花一手、搭一枚棋
+    才能进来换一枚动不了的棋。所以被追杀时进自家大本营 +20（低于进营
+    +30）；没被追杀时乱进大本营是自困，-10。 */
+ if(toHQ){
+   if(ownHQ&&fromLoss>0)sc2+= hardish?20:8;
+   else sc2-= hardish?10:4;
+ }
+ /* 逃跑：被亏本盯上时，逃到安全格大奖；逃到亏得更少的地方小奖；
+    逃了还是照样被吃，倒扣 */
+ if(fromLoss>0){
+   if(toLoss===0)sc2+= hardish?35:12; /* 脱险 */
+   else if(toLoss<fromLoss)sc2+= hardish?10:4; /* 亏少了，但还没脱险 */
+   else sc2-= hardish?20:8; /* 白逃：新位置亏得一样多甚至更多 */
+ } else if(toLoss>0){
+   sc2-= Math.min(att.val*(diff==='hard'?0.8:0.6), toLoss*(diff==='hard'?0.8:0.6)); /* 走进亏本格：按净亏扣，别白送大子 */
  }
  if(att.kind==='gongbing')sc2+=2;
  if(hardish&&att.kind==='gongbing')sc2+=minesLeft(cells,enemy)*4; /* 对方雷越多，工兵越值钱 */
@@ -508,7 +553,7 @@ function scoreAction(cells,act,side,diff,opts){
    if(dist>=3)sc2+=8; /* 铁路长滑推进 */
  }
  /* 后退：无缘无故往回走扣分（逃跑/占营不算，后退意图已被上面的分覆盖） */
- if(hardish&&adv<0&&!fromLethal&&!toCamp)sc2-=6;
+ if(hardish&&adv<0&&!(fromLoss>0)&&!toCamp)sc2-=6;
  /* 靠近敌子：走到离最近的已翻开敌子更近的位置有奖励，主动找吃子而不是空转 */
  var nearBefore=99, nearAfter=99;
  for(var e=0;e<cells.length;e++){var epc=cells[e].piece;
@@ -619,7 +664,7 @@ if(typeof globalThis!=='undefined'){
   railSlides:railSlides,engineerRail:engineerRail,
   hasAnyFlip:hasAnyFlip,hasLegalMove:hasLegalMove,faceDownCount:faceDownCount,
   listActions:listActions,aiChoose:aiChoose,scoreAction:scoreAction,CAMPS:CAMPS,HQS:HQS,
-  threatLevel:threatLevel,lethalThreat:lethalThreat,revealedMovableCount:revealedMovableCount,anyDoomed:anyDoomed,
+  threatLevel:threatLevel,lethalThreat:lethalThreat,threatLoss:threatLoss,isDoomed:isDoomed,revealedMovableCount:revealedMovableCount,anyDoomed:anyDoomed,
   attackOutcome:attackOutcome,canCapturePiece:canCapturePiece,railReach:railReach,
   evaluateBoard:evaluateBoard,
   boardKey:boardKey,cloneBoard:cloneBoard,createReferee:createReferee,

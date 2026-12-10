@@ -561,4 +561,150 @@ console.log('PASS no external CDN/network references in index.html');
   }
 }
 
+// 18. 炸弹逃跑（2026-12-10 用户反馈：工兵吃他炸弹，旁边就是大本营，
+//     炸弹都不知道跑）：旧逻辑只认“干净击杀”才算快死了，工兵吃炸弹是
+//     同归于尽（威胁 1 级），所以 anyDoomed 不触发、翻牌不罚、逃跑不奖，
+//     进大本营还被当成后退扣两次分，炸弹就原地等死。现在威胁按净价值
+//     损失算（炸弹 40 换工兵 25，净亏 15 就是快死了），大本营是最后
+//     避难所（进营 +30、进自家大本营 +20、白死 0 分）。
+{
+  const realRandom = Math.random;
+  Math.random = () => 0.5;
+  try {
+    function mk2(side, kind) { const k = L.kindById(kind); return { side, kind, name: k.name, rank: k.rank, val: k.val, revealed: true }; }
+    function mkDown(side, kind) { const p = mk2(side, kind); p.revealed = false; return p; }
+    // 橙炸弹在 (1,3)，蓝工兵在 (1,2) 贴着（下一手同归于尽）；另有两张
+    // 暗牌可翻。blockCamp/blockHQ/block14 用自家地雷堵住逃路（地雷不能动，
+    // 这样除了炸弹没有别的棋能动，隔离出炸弹本身的选择）。
+    function bombBoard(blockCamp, blockHQ, block14) {
+      const b = emptyBoard();
+      b[L.idx(1, 3)].piece = mk2('orange', 'zhadan');
+      b[L.idx(1, 2)].piece = mk2('blue', 'gongbing');
+      if (blockCamp) b[L.idx(2, 3)].piece = mk2('orange', 'dilei');
+      if (blockHQ) b[L.idx(0, 3)].piece = mk2('orange', 'dilei');
+      if (block14) b[L.idx(1, 4)].piece = mk2('orange', 'dilei');
+      b[L.idx(10, 0)].piece = mkDown('blue', 'paizhang');
+      b[L.idx(11, 4)].piece = mkDown('orange', 'paizhang');
+      return b;
+    }
+
+    // (a) 威胁按净价值损失算，不是二值
+    {
+      const b = bombBoard(false, false, false);
+      assert.equal(L.threatLoss(b, L.idx(1, 3), 'blue'), 15, 'bomb (40) vs engineer (25): net loss 15');
+      assert.equal(L.threatLevel(b, L.idx(1, 3), 'blue'), 1, 'bomb vs engineer is mutual destruction, level 1');
+      assert.ok(L.anyDoomed(b, 'orange'), 'bomb is doomed by an engineer even though it is only level-1');
+      const s = emptyBoard();
+      s[L.idx(5, 2)].piece = mk2('orange', 'siling');
+      s[L.idx(5, 3)].piece = mk2('blue', 'zhadan');
+      assert.equal(L.threatLoss(s, L.idx(5, 2), 'blue'), 50, 'siling (90) vs bomb (40): net loss 50');
+      assert.ok(L.anyDoomed(s, 'orange'), 'siling next to a bomb is doomed');
+      const g = emptyBoard();
+      g[L.idx(5, 2)].piece = mk2('orange', 'siling');
+      g[L.idx(5, 1)].piece = mk2('blue', 'gongbing');
+      assert.equal(L.threatLoss(g, L.idx(5, 2), 'blue'), 0, 'gongbing dies attacking a siling: no threat');
+      const e = emptyBoard();
+      e[L.idx(5, 2)].piece = mk2('orange', 'gongbing');
+      e[L.idx(5, 3)].piece = mk2('blue', 'zhadan');
+      assert.equal(L.threatLoss(e, L.idx(5, 2), 'blue'), 0, 'engineer (25) vs bomb (40) is a favourable trade: no threat');
+      assert.ok(!L.anyDoomed(e, 'orange'), 'engineer next to a bomb is NOT doomed');
+      const p = emptyBoard();
+      p[L.idx(5, 2)].piece = mk2('orange', 'paizhang');
+      p[L.idx(5, 3)].piece = mk2('blue', 'zhadan');
+      assert.equal(L.threatLoss(p, L.idx(5, 2), 'blue'), 0, 'paizhang (20) vs bomb (40) is a favourable trade: no threat');
+      console.log('PASS AI threatLoss: value-aware (bomb vs engineer 15, siling vs bomb 50, cheap pieces vs bomb 0)');
+    }
+
+    // (b) 炸弹逃进行营：行营空着时，普通和困难都把炸弹撤进行营，不翻牌
+    {
+      const b = bombBoard(false, false, false);
+      for (const diff of ['normal', 'hard']) {
+        const act = L.aiChoose(b, 'orange', diff, {});
+        assert.ok(act && act.type === 'move' && act.from === L.idx(1, 3) && act.to === L.idx(2, 3),
+          `${diff} AI must flee the bomb into the camp (2,3), got ${act && act.type} ${act && act.from} -> ${act && act.to}`);
+      }
+      console.log('PASS AI bomb flee: camp free -> bomb enters the camp (normal + hard)');
+    }
+
+    // (c) 炸弹逃进大本营：行营被堵时，唯一的避难所是自家大本营 (0,3)。
+    //     大本营不是安全区（规则上里面的棋一样能被吃），但躲进去总比白死强。
+    {
+      const b = bombBoard(true, false, false);
+      const hqScore = L.scoreAction(b, { type: 'move', from: L.idx(1, 3), to: L.idx(0, 3) }, 'orange', 'normal', {});
+      const attackScore = L.scoreAction(b, { type: 'move', from: L.idx(1, 3), to: L.idx(1, 2) }, 'orange', 'normal', {});
+      const flipScore = L.scoreAction(b, { type: 'flip', idx: L.idx(10, 0) }, 'orange', 'normal', {});
+      assert.ok(hqScore > attackScore, `HQ refuge (${hqScore}) must beat dying fighting (${attackScore})`);
+      assert.ok(hqScore > flipScore + 40, `HQ refuge (${hqScore}) must beat flipping while doomed (${flipScore}) by a wide margin`);
+      for (const diff of ['normal', 'hard']) {
+        const act = L.aiChoose(b, 'orange', diff, {});
+        assert.ok(act && act.type === 'move' && act.from === L.idx(1, 3) && act.to === L.idx(0, 3),
+          `${diff} AI must flee the bomb into its own HQ (0,3), got ${act && act.type} ${act && act.from} -> ${act && act.to}`);
+      }
+      console.log(`PASS AI bomb flee: camp blocked -> bomb enters its own HQ (HQ ${hqScore} vs attack ${attackScore} vs flip ${flipScore})`);
+    }
+
+    // (d) 无路可逃：行营、大本营、(1,4) 全被堵死，炸弹只能拉工兵垫背
+    //     （同归于尽），而不是翻牌。
+    {
+      const b = bombBoard(true, true, true);
+      const onlyMove = L.legalDests(b, L.idx(1, 3));
+      assert.equal(onlyMove.length, 1, 'bomb with no escape has exactly one legal move');
+      assert.ok(onlyMove.includes(L.idx(1, 2)), 'bomb with no escape can only attack the engineer');
+      const attackScore = L.scoreAction(b, { type: 'move', from: L.idx(1, 3), to: L.idx(1, 2) }, 'orange', 'normal', {});
+      const flipScore = L.scoreAction(b, { type: 'flip', idx: L.idx(10, 0) }, 'orange', 'normal', {});
+      assert.ok(attackScore > flipScore, `doomed bomb attacking its killer (${attackScore}) must beat flipping (${flipScore})`);
+      for (const diff of ['normal', 'hard']) {
+        const act = L.aiChoose(b, 'orange', diff, {});
+        assert.ok(act && act.type === 'move' && act.from === L.idx(1, 3) && act.to === L.idx(1, 2),
+          `${diff} AI with no escape must attack the engineer with the bomb, got ${act && act.type} ${act && act.from} -> ${act && act.to}`);
+      }
+      console.log(`PASS AI bomb flee: no escape -> bomb takes the engineer down with it (attack ${attackScore} vs flip ${flipScore})`);
+    }
+
+    // (e) 大子贴着炸弹也要跑：橙司令在 (5,2)，蓝炸弹在 (5,3)，行营 (4,3)
+    //     空着。普通和困难都把司令撤进行营，不翻牌、不原地等死。
+    {
+      const b = emptyBoard();
+      b[L.idx(5, 2)].piece = mk2('orange', 'siling');
+      b[L.idx(5, 3)].piece = mk2('blue', 'zhadan');
+      b[L.idx(10, 0)].piece = mkDown('blue', 'paizhang');
+      b[L.idx(11, 4)].piece = mkDown('orange', 'paizhang');
+      assert.equal(L.threatLoss(b, L.idx(5, 2), 'blue'), 50, 'siling vs bomb: net loss 50');
+      for (const diff of ['normal', 'hard']) {
+        const act = L.aiChoose(b, 'orange', diff, {});
+        assert.ok(act && act.type === 'move' && act.from === L.idx(5, 2), `${diff} AI must move the threatened siling, got ${act && act.type}`);
+        assert.ok(L.isCamp(act.to), `${diff} AI must flee the siling into a camp, got ${act.to}`);
+        assert.equal(L.threatLoss(b, act.to, 'blue', b[L.idx(5, 2)].piece), 0, 'the flee destination must be safe from the bomb');
+      }
+      console.log('PASS AI bomb flee: siling next to a bomb flees into a camp (normal + hard)');
+    }
+
+    // (f) 不误报：工兵贴着炸弹是占便宜的买卖（25 换 40），不算快死了——
+    //     翻牌不罚分，工兵吃炸弹是好买卖，工兵走位也不拿逃跑分。
+    {
+      const b = emptyBoard();
+      b[L.idx(5, 2)].piece = mk2('orange', 'gongbing');
+      b[L.idx(5, 3)].piece = mk2('blue', 'zhadan');
+      b[L.idx(10, 0)].piece = mkDown('blue', 'paizhang');
+      b[L.idx(11, 4)].piece = mkDown('orange', 'paizhang');
+      assert.equal(L.threatLoss(b, L.idx(5, 2), 'blue'), 0, 'engineer vs bomb: no net loss, no threat');
+      assert.ok(!L.anyDoomed(b, 'orange'), 'no piece is doomed when the trade is favourable');
+      const flipScore = L.scoreAction(b, { type: 'flip', idx: L.idx(10, 0) }, 'orange', 'normal', {});
+      assert.ok(flipScore > 10, `flipping must NOT be penalised when nothing is doomed (got ${flipScore})`);
+      const captureScore = L.scoreAction(b, { type: 'move', from: L.idx(5, 2), to: L.idx(5, 3) }, 'orange', 'normal', {});
+      assert.ok(captureScore > 0, `engineer trading for a bomb (25 for 40) must score favourably (got ${captureScore})`);
+      const b2 = emptyBoard();
+      b2[L.idx(5, 2)].piece = mk2('orange', 'gongbing');
+      b2[L.idx(10, 0)].piece = mkDown('blue', 'paizhang');
+      b2[L.idx(11, 4)].piece = mkDown('orange', 'paizhang');
+      const advWithBomb = L.scoreAction(b, { type: 'move', from: L.idx(5, 2), to: L.idx(6, 2) }, 'orange', 'normal', {});
+      const advWithoutBomb = L.scoreAction(b2, { type: 'move', from: L.idx(5, 2), to: L.idx(6, 2) }, 'orange', 'normal', {});
+      assert.equal(advWithBomb, advWithoutBomb, 'engineer advance must not get a flee bonus just because a bomb is next to it');
+      console.log(`PASS AI bomb flee: no false panic (flip ${flipScore}, engineer captures bomb ${captureScore}, advance ${advWithBomb} = ${advWithoutBomb})`);
+    }
+  } finally {
+    Math.random = realRandom;
+  }
+}
+
 console.log('ALL SMOKE TESTS PASSED');
