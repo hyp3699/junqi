@@ -17,8 +17,19 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # 不用 android-actions/setup-android@v3：它会在新版 SDK 仓库里装
+      # 早已下架的 "tools" 包（sdkmanager 报 Failed to find package 'tools'，
+      # 退出码 1），导致整个打包失败。ubuntu-latest 自带 Android SDK
+      #（/usr/local/lib/android/sdk），直接用它，只补装 34 号平台和构建工具。
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME/cmdline-tools"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKMANAGER" ] || SDKMANAGER="$(echo "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | awk '{print $1}')"
+          echo "sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
 
       - name: Download Gradle 8.7
         run: |
