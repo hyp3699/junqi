@@ -401,4 +401,164 @@ console.log('PASS no external CDN/network references in index.html');
   console.log('PASS layout: full-screen board, no panels, menu+undo in the gap, empty-post markers, tall gap, no 山 markers');
 }
 
+// 16. AI 改进（2026-12-10 用户反馈：电脑只会翻棋，不占行营、不会跑）：
+//     翻牌衰减、占营加分、按军衔分级的逃跑、推进加分。scoreAction 用
+//     Math.random，测试里把它钉死在 0.5 再恢复，避免随机抖动。
+{
+  const realRandom = Math.random;
+  Math.random = () => 0.5;
+  try {
+    function mk2(side, kind) { const k = L.kindById(kind); return { side, kind, name: k.name, rank: k.rank, val: k.val, revealed: true }; }
+    function mkDown(side, kind) { const p = mk2(side, kind); p.revealed = false; return p; }
+
+    // (a) 占行营 > 翻牌：橙方排长在 (3,1)，三面都是空行营；
+    //     另有 4 枚能动的明牌，翻牌已衰减到底（4枚以上→底分 2）。
+    {
+      const b = emptyBoard();
+      b[L.idx(3, 1)].piece = mk2('orange', 'paizhang');
+      b[L.idx(1, 0)].piece = mk2('orange', 'lianzhang');
+      b[L.idx(1, 4)].piece = mk2('orange', 'lianzhang');
+      b[L.idx(5, 0)].piece = mk2('orange', 'yingzhang');
+      b[L.idx(5, 4)].piece = mk2('orange', 'yingzhang');
+      assert.equal(L.revealedMovableCount(b, 'orange'), 5, 'five revealed movable orange pieces');
+      const campScore = L.scoreAction(b, { type: 'move', from: L.idx(3, 1), to: L.idx(3, 2) }, 'orange', 'hard', {});
+      const flipScore = L.scoreAction(b, { type: 'flip', idx: L.idx(0, 0) }, 'orange', 'hard', {});
+      assert.ok(campScore > flipScore + 10, `camp entry (${campScore}) must beat a decayed flip (${flipScore}) by a wide margin`);
+      console.log(`PASS AI camp: camp entry ${campScore} vs flip ${flipScore}`);
+    }
+
+    // (b) 威胁分级 + 逃跑：蓝司令在 (5,4)，橙师长在 (5,2) 是被干净击杀
+    //     的目标；逃到 (6,2) 安全（还过河），走到 (5,3) 还是被司令吃。
+    {
+      assert.equal(L.threatLevel(emptyBoard(), L.idx(5, 2), 'blue'), 0, 'no enemy, no threat');
+      const b = emptyBoard();
+      b[L.idx(5, 2)].piece = mk2('orange', 'shizhang');
+      b[L.idx(5, 4)].piece = mk2('blue', 'siling');
+      assert.equal(L.threatLevel(b, L.idx(5, 2), 'blue'), 2, 'siling clean-kills shizhang: lethal threat');
+      assert.ok(L.anyDoomed(b, 'orange'), 'shizhang is doomed');
+      // 工兵贴着司令不算威胁：工兵撞上去自己死、司令还在（旧的二值判断会误判）
+      const b2 = emptyBoard();
+      b2[L.idx(5, 2)].piece = mk2('orange', 'siling');
+      b2[L.idx(5, 1)].piece = mk2('blue', 'gongbing');
+      assert.equal(L.threatLevel(b2, L.idx(5, 2), 'blue'), 0, 'gongbing next to siling is NOT a lethal threat');
+      assert.ok(!L.anyDoomed(b2, 'orange'), 'siling is not doomed by a gongbing');
+      const escape = L.scoreAction(b, { type: 'move', from: L.idx(5, 2), to: L.idx(6, 2) }, 'orange', 'hard', {});
+      const stillDoomed = L.scoreAction(b, { type: 'move', from: L.idx(5, 2), to: L.idx(5, 3) }, 'orange', 'hard', {});
+      const flip = L.scoreAction(b, { type: 'flip', idx: L.idx(0, 0) }, 'orange', 'hard', {});
+      assert.ok(escape > stillDoomed + 40, `escape (${escape}) must beat staying doomed (${stillDoomed}) by a wide margin`);
+      assert.ok(flip < 0, `flipping while a piece is doomed must be penalised (got ${flip})`);
+      assert.ok(escape > flip + 40, `escape (${escape}) must beat flipping (${flip}) while doomed`);
+      console.log(`PASS AI flee: escape ${escape} vs still-doomed ${stillDoomed} vs flip ${flip}`);
+    }
+
+    // (c) 推进 > 横移：橙排长在铁路 (1,0)，沿铁路滑到 (6,0)（过河+长滑）
+    //     远高于沿铁路横移到 (1,4)（原地横移）。
+    {
+      const b = emptyBoard();
+      b[L.idx(1, 0)].piece = mk2('orange', 'paizhang');
+      const forward = L.scoreAction(b, { type: 'move', from: L.idx(1, 0), to: L.idx(6, 0) }, 'orange', 'hard', {});
+      const sideways = L.scoreAction(b, { type: 'move', from: L.idx(1, 0), to: L.idx(1, 4) }, 'orange', 'hard', {});
+      assert.ok(forward > sideways + 20, `railway advance to (6,0) (${forward}) must beat sideways shuffle to (1,4) (${sideways})`);
+      console.log(`PASS AI advance: railway forward ${forward} vs sideways ${sideways}`);
+    }
+
+    // (d) aiChoose 实战：5 枚能动的明牌 + 暗牌可翻时，困难难度必须选走子
+    //     （进营）而不是翻牌；简单难度不做这个要求（故意留呆）。
+    {
+      const b = emptyBoard();
+      b[L.idx(3, 1)].piece = mk2('orange', 'paizhang');
+      b[L.idx(1, 0)].piece = mk2('orange', 'lianzhang');
+      b[L.idx(1, 4)].piece = mk2('orange', 'lianzhang');
+      b[L.idx(5, 0)].piece = mk2('orange', 'yingzhang');
+      b[L.idx(5, 4)].piece = mk2('orange', 'yingzhang');
+      b[L.idx(0, 0)].piece = mkDown('blue', 'paizhang');
+      b[L.idx(0, 4)].piece = mkDown('blue', 'paizhang');
+      b[L.idx(11, 0)].piece = mkDown('orange', 'paizhang');
+      b[L.idx(11, 4)].piece = mkDown('orange', 'paizhang');
+      const act = L.aiChoose(b, 'orange', 'hard', {});
+      assert.ok(act && act.type === 'move', `hard AI with movable pieces must move, not flip (got ${act && act.type})`);
+      // 走子即可：进营（38 分）或铁路长滑推进（46 分）都比翻牌（约 20 分）好，
+      // 关键是它不再只翻牌；具体走哪步由打分定，不硬性指定。
+      const toCamp = L.isCamp(act.to);
+      const advanced = L.rc(act.to)[0] > L.rc(act.from)[0];
+      assert.ok(toCamp || advanced, `hard AI should move into a camp or advance (got ${act.from} -> ${act.to})`);
+      console.log(`PASS AI choose: hard picks a move (${act.from} -> ${act.to}) over flipping`);
+    }
+  } finally {
+    Math.random = realRandom;
+  }
+}
+
+// 17. AI 梯子（xiayx520 / pengpengjunqi 的路子）：走子后安全（大子不白送）、
+//     逼旗距离、困难难度的 1 层前瞻（毒吃子会被对手立刻反吃）。
+{
+  const realRandom = Math.random;
+  Math.random = () => 0.5;
+  try {
+    function mk2(side, kind) { const k = L.kindById(kind); return { side, kind, name: k.name, rank: k.rank, val: k.val, revealed: true }; }
+
+    // (a) 走子后安全：橙师长在 (5,2)，蓝司令在 (5,4)。走到 (5,3) 是送死
+    //     （司令一步就能吃掉它，扣掉大半身价 70×0.8）；走到 (6,2) 安全且过河。
+    {
+      const b = emptyBoard();
+      b[L.idx(5, 2)].piece = mk2('orange', 'shizhang');
+      b[L.idx(5, 4)].piece = mk2('blue', 'siling');
+      const safe = L.scoreAction(b, { type: 'move', from: L.idx(5, 2), to: L.idx(6, 2) }, 'orange', 'hard', {});
+      const doomed = L.scoreAction(b, { type: 'move', from: L.idx(5, 2), to: L.idx(5, 3) }, 'orange', 'hard', {});
+      assert.ok(safe > doomed + 30, `safe move (${safe}) must beat walking into a clean kill (${doomed}) by a wide margin`);
+      assert.ok(doomed < 0, `walking a shizhang into a siling must score negative (got ${doomed})`);
+      console.log(`PASS AI safety: safe ${safe} vs doomed ${doomed}`);
+    }
+
+    // (b) 逼旗：蓝军旗已翻开在 (11,1)。橙排长在 (8,2)，向 (9,2) 走是
+    //     推进+逼旗，向 (8,3) 走是横移+离旗更远。
+    {
+      const b = emptyBoard();
+      b[L.idx(11, 1)].piece = mk2('blue', 'junqi');
+      b[L.idx(8, 2)].piece = mk2('orange', 'paizhang');
+      const toward = L.scoreAction(b, { type: 'move', from: L.idx(8, 2), to: L.idx(9, 2) }, 'orange', 'hard', {});
+      const sideways = L.scoreAction(b, { type: 'move', from: L.idx(8, 2), to: L.idx(8, 3) }, 'orange', 'hard', {});
+      assert.ok(toward > sideways + 10, `move toward the revealed flag (${toward}) must beat sideways (${sideways})`);
+      // 局面评估也认逼旗：排长离旗越近，评估越高
+      const b2 = emptyBoard();
+      b2[L.idx(11, 1)].piece = mk2('blue', 'junqi');
+      b2[L.idx(9, 2)].piece = mk2('orange', 'paizhang');
+      const b3 = emptyBoard();
+      b3[L.idx(11, 1)].piece = mk2('blue', 'junqi');
+      b3[L.idx(8, 3)].piece = mk2('orange', 'paizhang');
+      assert.ok(L.evaluateBoard(b2, 'orange') > L.evaluateBoard(b3, 'orange'), 'evaluateBoard must reward being closer to the revealed enemy flag');
+      console.log(`PASS AI flag approach: toward ${toward} vs sideways ${sideways}`);
+    }
+
+    // (c) 毒吃子 + 1 层前瞻：橙工兵 P 在 (5,2) 挡住了蓝司令 S (5,4) 沿
+    //     第 5 行铁路滑向橙军长 L (5,0) 的路；蓝地雷 G 在 (6,2)。P 挖 G
+    //     （68 分，工兵挖雷）启发分最高，但挖完一让开，S 就能滑过来吃掉
+    //     L（80 分）；而别的走子不会让路，S 最多只能吃掉 P。普通难度
+    //     （无前瞻）会吃这口毒子，困难难度必须拒绝它。
+    {
+      const b = emptyBoard();
+      b[L.idx(5, 2)].piece = mk2('orange', 'gongbing'); // 挡路的工兵 P
+      b[L.idx(5, 0)].piece = mk2('orange', 'junzhang'); // 被护着的军长 L
+      b[L.idx(5, 4)].piece = mk2('blue', 'siling');     // 蓝司令 S
+      b[L.idx(6, 2)].piece = mk2('blue', 'dilei');      // 蓝地雷 G
+      b[L.idx(4, 1)].piece = mk2('orange', 'lianzhang'); // 占住行营，不让 P 进营
+      b[L.idx(4, 3)].piece = mk2('orange', 'lianzhang');
+      b[L.idx(6, 0)].piece = mk2('orange', 'paizhang'); // 堵住 L 沿左列铁路长滑
+      b[L.idx(7, 0)].piece = mk2('orange', 'paizhang'); // 再堵一格，不让 (6,0) 的棋长滑
+      const capture = L.scoreAction(b, { type: 'move', from: L.idx(5, 2), to: L.idx(6, 2) }, 'orange', 'hard', {});
+      const advance = L.scoreAction(b, { type: 'move', from: L.idx(4, 1), to: L.idx(5, 1) }, 'orange', 'hard', {});
+      assert.ok(capture > advance, `heuristic must rank the shield-vacating capture (${capture}) above the plain advance (${advance})`);
+      const normalAct = L.aiChoose(b, 'orange', 'normal', {});
+      assert.ok(normalAct && normalAct.type === 'move' && normalAct.from === L.idx(5, 2) && normalAct.to === L.idx(6, 2),
+        `normal AI (no lookahead) takes the poisoned capture (got ${normalAct && normalAct.type} ${normalAct && normalAct.from} -> ${normalAct && normalAct.to})`);
+      const hardAct = L.aiChoose(b, 'orange', 'hard', {});
+      assert.ok(hardAct && !(hardAct.type === 'move' && hardAct.from === L.idx(5, 2) && hardAct.to === L.idx(6, 2)),
+        `hard AI must NOT take the poisoned capture (got ${hardAct && hardAct.type} ${hardAct && hardAct.from} -> ${hardAct && hardAct.to})`);
+      console.log(`PASS AI lookahead: normal takes poisoned capture (${capture}), hard refuses it (plays ${hardAct.from} -> ${hardAct.to})`);
+    }
+  } finally {
+    Math.random = realRandom;
+  }
+}
+
 console.log('ALL SMOKE TESTS PASSED');

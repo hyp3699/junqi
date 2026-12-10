@@ -171,16 +171,18 @@ function newBoard(){
  return cells;
 }
 function minesLeft(cells,side){var n=0;for(var i=0;i<cells.length;i++){var pc=cells[i].piece;if(pc&&pc.side===side&&pc.kind==='dilei')n++;}return n;}
-function canCapture(cells,att,defIdx){
- var def=cells[defIdx].piece;if(!def||def.side===att.side)return false;
- if(cells[defIdx].camp)return false; /* 行营里不能被吃 */
+function canCapturePiece(cells,att,def,cell){
+ if(!def||def.side===att.side)return false;
+ if(cell.camp)return false; /* 行营里不能被吃 */
  if(def.kind==='junqi'&&minesLeft(cells,def.side)>0)return false; /* 地雷没挖完不能扛旗 */
  if(att.kind==='zhadan'&&def.kind==='junqi')return false; /* 炸弹不能炸军旗 */
  return true;
 }
-/* 攻击结算：返回 {attDies, defDies, win}，win 表示攻方扛旗获胜 */
-function resolveAttack(cells,att,defIdx){
- var def=cells[defIdx].piece;
+function canCapture(cells,att,defIdx){
+ return canCapturePiece(cells,att,cells[defIdx].piece,cells[defIdx]);
+}
+/* 攻击结算（只看两枚棋，不看棋盘）：返回 {attDies, defDies, win} */
+function attackOutcome(att,def){
  if(def.kind==='junqi')return {attDies:false,defDies:true,win:true};
  if(def.kind==='dilei'){
    if(att.kind==='gongbing')return {attDies:false,defDies:true,win:false};
@@ -191,6 +193,9 @@ function resolveAttack(cells,att,defIdx){
  if(att.rank>def.rank)return {attDies:false,defDies:true,win:false};
  if(att.rank<def.rank)return {attDies:true,defDies:false,win:false};
  return {attDies:true,defDies:true,win:false};
+}
+function resolveAttack(cells,att,defIdx){
+ return attackOutcome(att,cells[defIdx].piece);
 }
 function applyMove(cells,from,to){
  var att=cells[from].piece,def=cells[to].piece;
@@ -335,18 +340,96 @@ function threatenedBy(cells,sq,enemySide){
    }}
  return false;
 }
+/* 威胁分级（只看明牌，不读暗牌）：敌子吃到 sq 格上来时——
+   2 = 干净击杀（敌子活着，我方棋必死）；1 = 同归于尽（我方棋也死，
+   但敌子陪葬）；0 = 没威胁。旧的 threatenedBy 是“二值”的：连工兵
+   贴着司令都算威胁（工兵撞司令自己死、司令还在），所以逃跑分一直
+   发不准，这里按 resolveAttack 的实际结算分级。 */
+/* 铁路可达（不依赖 legalDests 的当前占子情况）：from 的棋能不能一回合
+   走到 target。工兵 BFS 拐弯；其他棋沿铁路直线走，中间不能有棋挡路，
+   每段都得是铁路边（过前线、进后排都会被 isRailEdge 拦住）。 */
+function railReach(cells,from,target){
+ var pc=cells[from].piece; if(!pc)return false;
+ if(pc.kind==='gongbing'){
+   var seen={},q=[from]; seen[from]=true;
+   while(q.length){var cur=q.shift();
+     var ns=stepNeighbours(cur);
+     for(var k=0;k<ns.length;k++){var nb=ns[k];
+       if(!isRailEdge(cur,nb)||seen[nb])continue;
+       if(nb===target)return true;
+       seen[nb]=true;
+       if(!cells[nb].piece)q.push(nb);
+     }}
+   return false;
+ }
+ var pf=rc(from), pt=rc(target);
+ var dr=Math.sign(pt[0]-pf[0]), dc=Math.sign(pt[1]-pf[1]);
+ if(dr!==0&&dc!==0)return false;
+ var r=pf[0], c=pf[1];
+ for(;;){
+   var pr=r, pc2=c; r+=dr; c+=dc;
+   if(r<0||r>=ROWS||c<0||c>=COLS)return false;
+   if(!isRailEdge(idx(pr,pc2),idx(r,c)))return false;
+   if(r===pt[0]&&c===pt[1])return true;
+   if(cells[idx(r,c)].piece)return false;
+ }
+}
+/* 威胁分级（只看明牌，不读暗牌）：defPiece 是假设站在 sq 格上的棋
+   （不传就是现在站在那格的棋）。敌子吃到 sq 上来时——
+   2 = 干净击杀（敌子活着，我方棋必死）；1 = 同归于尽（我方棋也死，
+   但敌子陪葬）；0 = 没威胁。旧的 threatenedBy 是“二值”的：连工兵
+   贴着司令都算威胁（工兵撞司令自己死、司令还在），所以逃跑分一直
+   发不准，这里按 attackOutcome 的实际结算分级。 */
+function threatLevel(cells,sq,enemySide,defPiece){
+ var cell=cells[sq];
+ var def=defPiece||cell.piece;
+ if(!def||cell.camp)return 0;
+ var level=0;
+ for(var i=0;i<cells.length;i++){var pc=cells[i].piece;
+   if(pc&&pc.revealed&&pc.side===enemySide){
+     if(pc.kind==='dilei'||pc.kind==='junqi'||pc.trappedHQ)continue; /* 动不了的棋构不成威胁 */
+     var reach=stepNeighbours(i).indexOf(sq)>=0||railReach(cells,i,sq);
+     if(!reach)continue;
+     if(!canCapturePiece(cells,pc,def,cell))continue;
+     var r=attackOutcome(pc,def);
+     if(r.defDies&&!r.attDies)return 2;
+     if(r.defDies)level=1;
+   }}
+ return level;
+}
+function lethalThreat(cells,sq,enemySide,defPiece){return threatLevel(cells,sq,enemySide,defPiece)===2;}
+/* 己方已翻开、且能动的棋有几枚（翻牌衰减用） */
+function revealedMovableCount(cells,side){
+ var n=0;
+ for(var i=0;i<cells.length;i++){var pc=cells[i].piece;
+   if(pc&&pc.revealed&&pc.side===side&&legalDests(cells,i).length>0)n++;}
+ return n;
+}
+/* 己方有没有棋正被敌子“干净击杀”盯上（行营里的棋吃不到，不算） */
+function anyDoomed(cells,side){
+ var enemy=side==='orange'?'blue':'orange';
+ for(var i=0;i<cells.length;i++){var pc=cells[i].piece;
+   if(pc&&pc.revealed&&pc.side===side&&!cells[i].camp&&lethalThreat(cells,i,enemy))return true;}
+ return false;
+}
 function scoreAction(cells,act,side,diff,opts){
  opts=opts||{};
  var enemy=side==='orange'?'blue':'orange';
+ var hardish=diff!=='easy'; /* 简单难度故意保持又呆又随机，下面的加分基本不给它 */
  if(act.type==='flip'){
    var s=18, p=rc(act.idx);
-   /* 高难度偏爱翻自己明牌旁边的暗牌，低难度纯随机 */
-   if(diff!=='easy'){
+   if(hardish){
+     /* 翻牌衰减：能动的明牌越多，翻牌越不值钱（0枚→18，1枚→14，
+        2枚→10，3枚→6，4枚以上→2），不然开局翻几张之后还一直翻 */
+     s-=Math.min(revealedMovableCount(cells,side),4)*4;
+     /* 高难度偏爱翻自己明牌旁边的暗牌 */
      var near=false;
      var ns=stepNeighbours(act.idx);
      for(var k=0;k<ns.length;k++){var pc=cells[ns[k]].piece;if(pc&&pc.revealed&&pc.side===side){near=true;break;}}
      if(near)s+= diff==='hard'?14:7;
      if(diff==='hard'&&(p[0]>=4&&p[0]<=7))s+=3; /* 中部暗牌略优 */
+     /* 有棋快被吃时还翻牌 = 见死不救，重罚 */
+     if(anyDoomed(cells,side))s-=30;
    }
    return s+Math.random()*8;
  }
@@ -359,21 +442,73 @@ function scoreAction(cells,act,side,diff,opts){
      if(def.rank>=6||def.kind==='dilei')return 70+def.val*0.4;
      return 5; /* 炸弹炸小子不值 */
    }
-   if(def.kind==='dilei')return att.kind==='gongbing'?65: -80;
+   if(def.kind==='dilei')return att.kind==='gongbing'?65+minesLeft(cells,def.side)*3: -80; /* 工兵随对方地雷数升值 */
    if(def.kind==='zhadan')return -40; /* 撞炸弹同归于尽，除非自己也是炸弹/大子换得值 */
    if(r.attDies&&r.defDies)return def.val-att.val+8; /* 同级或互换 */
    var sc=def.val-att.val+25;
-   if(threatenedBy(cells,act.to,enemy)&&diff==='hard')sc-=25;
+   var tl=threatLevel(cells,act.to,enemy,att);
+   if(tl===2)sc-= att.val*(diff==='hard'?0.8:0.6); /* 吃完站在必死格：扣掉大半身价 */
+   else if(tl===1)sc-= att.val*(diff==='hard'?0.3:0.2); /* 吃完站在同归于尽格 */
    return sc;
  }
  /* 走空位 */
  var sc2=6+Math.random()*4;
- if(threatenedBy(cells,act.from,enemy)&&!threatenedBy(cells,act.to,enemy))sc2+=16; /* 脱险 */
- if(threatenedBy(cells,act.to,enemy))sc2-= diff==='hard'?18:(diff==='normal'?8:0);
- if(att.kind==='gongbing')sc2+=2;
- /* 进攻方向：橙方往下（行数增大）、蓝方往上走有奖励，鼓励推进而不是原地倒子 */
  var pf=rc(act.from), pt=rc(act.to);
- sc2+= side==='orange' ? (pt[0]-pf[0])*3 : (pf[0]-pt[0])*3;
+ var fromLethal=lethalThreat(cells,act.from,enemy);
+ var toLevel=threatLevel(cells,act.to,enemy,att);
+ var toCamp=cells[act.to].camp;
+ /* 占行营：行营里吃不到，是安全区，大子、被追杀的棋进营更值钱 */
+ if(toCamp){
+   sc2+= hardish?30:10;
+   if(hardish&&att.rank>=6)sc2+=10;
+   if(hardish&&fromLethal)sc2+=10;
+ }
+ /* 逃跑：被能活着吃掉自己的敌子盯上时，逃到安全格大奖，逃了还被吃倒扣 */
+ if(fromLethal){
+   if(toLevel===0)sc2+= hardish?35:12; /* 脱险 */
+   else sc2-= hardish?20:8; /* 白逃：新位置还是被干净击杀 */
+ } else if(toLevel===2){
+   sc2-= att.val*(diff==='hard'?0.8:0.6); /* 走进必死格：扣掉大半身价，别白送大子 */
+ } else if(toLevel===1){
+   sc2-= diff==='hard'?8:4; /* 走进同归于尽格，小扣 */
+ }
+ if(att.kind==='gongbing')sc2+=2;
+ if(hardish&&att.kind==='gongbing')sc2+=minesLeft(cells,enemy)*4; /* 对方雷越多，工兵越值钱 */
+ /* 逼旗/护旗（只看已翻开的军旗，不读暗牌）：向敌旗靠近加分；己旗被敌子
+    逼近时，向己旗靠拢护旗加分、离旗远去扣分 */
+ if(hardish){
+   var eFlag=-1, oFlag=-1;
+   for(var fi=0;fi<cells.length;fi++){var fpc=cells[fi].piece;
+     if(fpc&&fpc.revealed&&fpc.kind==='junqi'){if(fpc.side===enemy)eFlag=fi;else oFlag=fi;}}
+   if(eFlag>=0){
+     var efp=rc(eFlag);
+     var dB=Math.abs(pf[0]-efp[0])+Math.abs(pf[1]-efp[1]);
+     var dA=Math.abs(pt[0]-efp[0])+Math.abs(pt[1]-efp[1]);
+     if(dA<dB)sc2+=6; else if(dA>dB)sc2-=4;
+   }
+   if(oFlag>=0){
+     var ofp=rc(oFlag), nearE=99;
+     for(var ei=0;ei<cells.length;ei++){var epc2=cells[ei].piece;
+       if(epc2&&epc2.revealed&&epc2.side===enemy){
+         var ep2=rc(ei);
+         nearE=Math.min(nearE,Math.abs(ep2[0]-ofp[0])+Math.abs(ep2[1]-ofp[1]));}}
+     if(nearE<=3){
+       var gB=Math.abs(pf[0]-ofp[0])+Math.abs(pf[1]-ofp[1]);
+       var gA=Math.abs(pt[0]-ofp[0])+Math.abs(pt[1]-ofp[1]);
+       if(gA<gB)sc2+=12; else if(gA>gB)sc2-=8;
+     }
+   }
+ }
+ /* 推进：往敌方半场走 6/格（原来 3/格）；过前线 +15；铁路长滑向敌方再奖 */
+ var adv= side==='orange' ? (pt[0]-pf[0]) : (pf[0]-pt[0]);
+ sc2+= adv*(hardish?6:3);
+ if(hardish&&((pf[0]===5&&pt[0]===6)||(pf[0]===6&&pt[0]===5)))sc2+=15; /* 过河 */
+ if(hardish&&adv>0){
+   var dist=Math.abs(pt[0]-pf[0])+Math.abs(pt[1]-pf[1]);
+   if(dist>=3)sc2+=8; /* 铁路长滑推进 */
+ }
+ /* 后退：无缘无故往回走扣分（逃跑/占营不算，后退意图已被上面的分覆盖） */
+ if(hardish&&adv<0&&!fromLethal&&!toCamp)sc2-=6;
  /* 靠近敌子：走到离最近的已翻开敌子更近的位置有奖励，主动找吃子而不是空转 */
  var nearBefore=99, nearAfter=99;
  for(var e=0;e<cells.length;e++){var epc=cells[e].piece;
@@ -389,17 +524,92 @@ function scoreAction(cells,act,side,diff,opts){
  if(opts.lastMove&&act.from===opts.lastMove.to&&act.to===opts.lastMove.from)sc2-=40;
  return sc2;
 }
+/* 局面评估：只看明牌（暗牌身份绝不进入评估）。材料差 + 占营 +
+   工兵随对方地雷升值 + 逼旗/护旗距离。军旗本身不计材料分——
+   吃旗是胜负，在搜索里用胜负分算。 */
+function evaluateBoard(cells,side){
+ var enemy=side==='orange'?'blue':'orange';
+ var s=0;
+ var eMines=minesLeft(cells,enemy), oMines=minesLeft(cells,side);
+ var eFlag=-1, oFlag=-1;
+ for(var i=0;i<cells.length;i++){var pc=cells[i].piece;
+   if(!pc||!pc.revealed)continue;
+   if(pc.kind==='junqi'){if(pc.side===enemy)eFlag=i;else oFlag=i;continue;}
+   var v=pc.val;
+   if(pc.kind==='gongbing')v+=(pc.side===side?eMines:oMines)*8;
+   if(cells[i].camp)v+=12;
+   s+= pc.side===side? v : -v;
+ }
+ if(eFlag>=0){
+   var efp=rc(eFlag);
+   for(var j=0;j<cells.length;j++){var pc2=cells[j].piece;
+     if(pc2&&pc2.revealed&&pc2.side===side&&pc2.kind!=='dilei'&&pc2.kind!=='junqi'){
+       var pp=rc(j);
+       s+=Math.max(0,8-(Math.abs(pp[0]-efp[0])+Math.abs(pp[1]-efp[1])))*2;
+     }}
+ }
+ if(oFlag>=0){
+   var ofp=rc(oFlag);
+   for(var k=0;k<cells.length;k++){var pc3=cells[k].piece;
+     if(pc3&&pc3.revealed&&pc3.side===enemy&&pc3.kind!=='dilei'&&pc3.kind!=='junqi'){
+       var pp3=rc(k);
+       s-=Math.max(0,6-(Math.abs(pp3[0]-ofp[0])+Math.abs(pp3[1]-ofp[1])))*3;
+     }}
+ }
+ return s;
+}
 function aiChoose(cells,side,diff,opts){
  var acts=listActions(cells,side);
  if(!acts.length)return null;
  var randP = diff==='easy'?0.45:(diff==='normal'?0.15:0.05);
  if(Math.random()<randP)return acts[Math.floor(Math.random()*acts.length)];
- var best=null,bestSc=-1e9;
- for(var i=0;i<acts.length;i++){
-   var sc=scoreAction(cells,acts[i],side,diff,opts);
-   if(sc>bestSc){bestSc=sc;best=acts[i];}
+ var enemy=side==='orange'?'blue':'orange';
+ var scored=[];
+ for(var i=0;i<acts.length;i++)scored.push({act:acts[i],sc:scoreAction(cells,acts[i],side,diff,opts)});
+ var best=scored[0];
+ for(var j=1;j<scored.length;j++)if(scored[j].sc>best.sc)best=scored[j];
+ if(diff!=='hard')return best.act;
+ /* 困难：浅层搜索（xiayx520 浅层搜索的路子）——只在明牌子局上算：
+    取启发分最高的 8 个走子，对每个模拟对手的最佳回手（让己方评估
+    最低的回手），按回手后的局面打分。翻牌无法模拟（翻出什么不知道），
+    保持启发分。节点上限 5000，超了就用当前最好的着法，不卡住。 */
+ var moves=scored.filter(function(x){return x.act.type==='move';})
+   .sort(function(a,b){return b.sc-a.sc;}).slice(0,8);
+ if(!moves.length)return best.act;
+ /* 注意：走子的前瞻分（评估差 + 启发分×0.5）和翻牌的启发分不是一个
+    量纲，不能直接比大小——启发分最高的走子（比如一口毒子）可能前瞻
+    分很低。所以走子之间先按前瞻分比，再和最好的翻牌启发分比。 */
+ var curEval=evaluateBoard(cells,side);
+ var bestMoveAct=null, bestMoveFinal=-Infinity, nodes=0;
+ for(var m=0;m<moves.length;m++){
+   var b2=cloneBoard(cells);
+   var res=applyMove(b2,moves[m].act.from,moves[m].act.to); nodes++;
+   var worst;
+   if(res.win){worst=100000;}
+   else{
+     var replies=listActions(b2,enemy).filter(function(a){return a.type==='move';});
+     if(!replies.length){worst=evaluateBoard(b2,side);nodes++;}
+     else{
+       worst=Infinity;
+       for(var q=0;q<replies.length;q++){
+         var b3=cloneBoard(b2);
+         var r2=applyMove(b3,replies[q].from,replies[q].to); nodes++;
+         if(r2.win){worst=-100000;break;}
+         var ev=evaluateBoard(b3,side);
+         if(ev<worst)worst=ev;
+         if(nodes>5000)break;
+       }
+     }
+   }
+   var final=(worst-curEval)+0.5*moves[m].sc;
+   if(final>bestMoveFinal){bestMoveFinal=final;bestMoveAct=moves[m].act;}
+   if(nodes>5000)break;
  }
- return best;
+ var bestFlip=null;
+ for(var f=0;f<scored.length;f++)if(scored[f].act.type==='flip'&&(!bestFlip||scored[f].sc>bestFlip.sc))bestFlip=scored[f];
+ if(bestMoveAct&&bestMoveFinal>=(bestFlip?bestFlip.sc:-Infinity))return bestMoveAct;
+ if(bestFlip)return bestFlip.act;
+ return bestMoveAct||best.act;
 }
 if(typeof globalThis!=='undefined'){
  globalThis.JunqiLogic={KINDS:KINDS,kindById:kindById,idx:idx,rc:rc,isCamp:isCamp,isHQ:isHQ,
@@ -409,6 +619,9 @@ if(typeof globalThis!=='undefined'){
   railSlides:railSlides,engineerRail:engineerRail,
   hasAnyFlip:hasAnyFlip,hasLegalMove:hasLegalMove,faceDownCount:faceDownCount,
   listActions:listActions,aiChoose:aiChoose,scoreAction:scoreAction,CAMPS:CAMPS,HQS:HQS,
+  threatLevel:threatLevel,lethalThreat:lethalThreat,revealedMovableCount:revealedMovableCount,anyDoomed:anyDoomed,
+  attackOutcome:attackOutcome,canCapturePiece:canCapturePiece,railReach:railReach,
+  evaluateBoard:evaluateBoard,
   boardKey:boardKey,cloneBoard:cloneBoard,createReferee:createReferee,
   REPETITION_LIMIT:REPETITION_LIMIT,QUIET_LIMIT:QUIET_LIMIT,TOTAL_LIMIT:TOTAL_LIMIT};
 }
@@ -738,3 +951,4 @@ newGame();
 </script>
 </body>
 </html>
+
